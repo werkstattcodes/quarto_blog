@@ -1044,9 +1044,10 @@ the Greens' first eight years in parliament (1986-1994), their speeches were
 extracted from the scanned stenographic records instead. These records note
 the time at which a speech starts, but not for every speech, and the scanned
 text contains errors. The number of speeches is therefore complete for all
-four decades, their duration before 1994 is known for only about a third of
-the speeches. Comparisons with the other parties are restricted to the period
-since 1994.
+four decades, whereas the duration of speeches before 1994 could be determined
+for only about a third of them - too few to be meaningful. All figures on the
+duration of speeches, as well as all comparisons with the other parties,
+therefore refer to the period since 1994.
 :::
 
 ```{r}
@@ -1124,8 +1125,7 @@ available as scanned documents.^[A speech is identified by a line such as
 of the structured data either. The procedure was checked against the
 structured data for the XIX. period (1994-1996), for which both sources exist:
 the records yield `r scales::percent(n_check_records / n_check_api, accuracy = 0.1)`
-of the speeches in the structured data, and `r scales::percent(share_check_1min, accuracy = 1)`
-of the durations taken from the records deviate by no more than one minute.]
+of the speeches in the structured data.]
 Speeches as members of government (e.g. by Werner Kogler as Vice-Chancellor)
 and speeches for other lists are not counted.
 
@@ -1183,17 +1183,20 @@ at least two years as Green MP are considered for this comparison.]
 speeches per party, share of speaking time vs. share of seats); decide which
 to keep -->
 
-The duration of the speeches tells a somewhat different story than their number.
-For the years before 1994 it is only known for part of the speeches, so the
-longest speeches below may not include every long speech from that period;
-the comparison of the parties starts in 1994.
+The structured data also contain the duration of every speech - but only from
+November 1994 on. For the years before, the duration could be determined from the
+scanned records for only about a third of the speeches, which is too incomplete
+to be meaningful. The following graphs on the duration of speeches therefore
+cover the period since 1994.
 
 ```{r}
 #| code-summary: "Graph: the longest speeches by Greens"
 #| fig-height: 6.5
 #| fig-width: 9
+# durations only from the structured data (since 1994); from the records,
+# durations are known for only about a third of the speeches
 df_green_long <- bind_rows(
-  df_green_speeches |> mutate(role = "as MP"),
+  df_green_speeches |> filter(source == "structured data") |> mutate(role = "as MP"),
   df_speech_time |>
     filter(government, party_code == "G") |>
     transmute(gp, date, pad_intern, minutes, debate_text, role = "as member of government")
@@ -1203,7 +1206,7 @@ df_green_long <- bind_rows(
   left_join(distinct(df_spells, pad_intern, name), by = "pad_intern") |>
   mutate(
     name = fn_clean_name(name),
-    occasion = coalesce(str_trunc(str_squish(debate_text), 55), "(from the scanned records)"),
+    occasion = str_trunc(str_squish(debate_text), 55),
     label = paste0(name, ", ", format(date, "%d.%m.%Y")),
     label = fct_reorder(label, minutes)
   )
@@ -1215,12 +1218,8 @@ ggplot(df_green_long, aes(x = minutes, y = label, fill = role)) +
   scale_fill_manual(values = c(`as MP` = col_greens, `as member of government` = "grey45")) +
   scale_x_continuous(labels = \(x) paste(x, "min"), expand = expansion(mult = c(0, 0.08))) +
   labs(
-    title = "The longest speeches by Greens in the plenary",
-    subtitle = paste(
-      "Plenary speeches of the National Council since 1986. Text in bars: debate.",
-      "1986-1994: from the scanned records; duration known for about a third of the speeches.",
-      sep = "\n"
-    ),
+    title = "The longest speeches by Greens in the plenary since 1994",
+    subtitle = "Plenary speeches of the National Council since 1994 (XIX. legislative period). Text in bars: debate.",
     caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
   ) +
   theme(panel.grid.major.y = element_blank(), panel.grid.major.x = element_line(color = "grey92"))
