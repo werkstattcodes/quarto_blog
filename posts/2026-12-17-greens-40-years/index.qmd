@@ -170,6 +170,23 @@ ids_since_1986 <- df_mps_raw |>
 df_birth <- map(ids_since_1986, fn_get_birth_year, .progress = TRUE) |>
   list_rbind()
 
+# plenary speeches of all Green MPs who sat in parliament from the XX. period
+# (1996) on; the parliament's records of speeches start with this period
+ids_greens_since_1996 <- df_mps_raw |>
+  filter(legis_period %in% as.character(as.roman(20:28))) |>
+  unnest(mp_details, names_sep = ".") |>
+  filter(str_detect(mp_details.party, "Grün")) |>
+  distinct(pad_intern) |>
+  pull()
+
+df_speeches_raw <- map(
+  ids_greens_since_1996,
+  \(id) get_mps_details(pad_intern = id, detail_type = "plenary", echo = FALSE),
+  .progress = TRUE
+) |>
+  list_rbind()
+
+write_rds(df_speeches_raw, fs::path(dir_data, "df_speeches_raw.rds"))
 write_rds(df_gp, fs::path(dir_data, "df_gp.rds"))
 write_rds(df_mps_raw, fs::path(dir_data, "df_mps_raw.rds"))
 write_rds(df_birth, fs::path(dir_data, "df_birth.rds"))
@@ -862,6 +879,104 @@ entered parliament. For the Greens, the figure is pulled down by the exit in
 2017, which cut short a considerable number of careers.] Without the forced
 exit of 2017, the Greens would probably rank higher - but this is a
 counterfactual the data cannot settle.
+
+# Who speaks the most?
+
+```{r}
+#| code-summary: "Load and clean plenary speeches of Green MPs"
+df_speeches_raw <- read_rds(fs::path(dir_data, "df_speeches_raw.rds"))
+
+# the parliament's records of speeches start with the XX. period (1996)
+date_start_xx <- df_gp$gp_start[df_gp$gp == 20]
+
+# periods as Green MP from 1996 on
+df_green_spells_xx <- df_spells |>
+  filter(party_s == "Greens", end >= date_start_xx) |>
+  mutate(start = pmax(start, date_start_xx)) |>
+  select(pad_intern, start, end)
+
+df_speeches <- df_speeches_raw |>
+  mutate(
+    pad_intern = as.integer(pad_intern),
+    position = map_chr(position_name, \(x) paste(x, collapse = "; "))
+  ) |>
+  # speeches as MP only (not as member of government)
+  filter(str_detect(position, "Abgeordnete"), !is.na(speech_transcript_url)) |>
+  distinct(pad_intern, speech_transcript_url, .keep_all = TRUE) |>
+  # only speeches held while being a Green MP (e.g. not for the Liste Pilz)
+  inner_join(df_green_spells_xx, join_by(pad_intern, between(date, start, end))) |>
+  distinct(pad_intern, speech_transcript_url, .keep_all = TRUE)
+
+df_speakers <- df_green_spells_xx |>
+  summarise(years = sum(as.numeric(end - start + 1)) / 365.25, .by = pad_intern) |>
+  left_join(count(df_speeches, pad_intern, name = "speeches"), by = "pad_intern") |>
+  left_join(distinct(df_spells, pad_intern, name), by = "pad_intern") |>
+  mutate(
+    name = fn_clean_name(name),
+    speeches = coalesce(speeches, 0L),
+    per_year = speeches / years
+  )
+
+fn_speaker <- \(rank_by, n = 1) slice_max(df_speakers |> filter(years >= 2), .data[[rank_by]], n = n)
+```
+
+Parliamentary careers can also be measured by what MPs do in parliament. The
+most visible activity is speaking in plenary debates. The Parliament's records
+of speeches start with the XX. legislative period in 1996, which means that the
+first decade of the Greens in parliament is missing here.^[MPs who were already
+in parliament before 1996 - e.g. Peter Pilz, Andreas Wabl, Madeleine Petrovic or
+Terezija Stoisits - are therefore undercounted in terms of total speeches. Their
+speeches per year, however, are only calculated for their time in parliament
+since 1996.] Speeches as members of government (e.g. by Werner Kogler as
+Vice-Chancellor) and speeches for other lists are not counted.
+
+```{r}
+#| code-summary: "Graph: speeches of Green MPs since 1996"
+#| fig-height: 6.5
+#| fig-width: 8
+df_rate_lines <- tibble(rate = c(20, 40), x = 21.5) |>
+  mutate(y = rate * x, label = paste(rate, "speeches\nper year"))
+
+df_speaker_labels <- df_speakers |>
+  filter(speeches >= 300 | (per_year >= 35 & years >= 2))
+
+ggplot(df_speakers, aes(x = years, y = speeches)) +
+  geom_abline(data = df_rate_lines, aes(slope = rate, intercept = 0),
+              linetype = "dashed", color = "grey75") +
+  geom_text(data = df_rate_lines, aes(x = x, y = y, label = label),
+            hjust = 1, vjust = -0.3, size = 2.6, color = "grey50", lineheight = 0.9) +
+  geom_point(color = col_greens, size = 2.2, alpha = 0.8) +
+  ggrepel::geom_text_repel(data = df_speaker_labels, aes(label = name),
+                           size = 2.8, color = "grey20", min.segment.length = 0,
+                           segment.color = "grey70", segment.size = 0.3, seed = 1) +
+  scale_x_continuous(labels = \(x) paste(x, "yrs")) +
+  scale_y_continuous(labels = scales::label_number(big.mark = ",")) +
+  coord_cartesian(xlim = c(0, 22), ylim = c(0, max(df_speakers$speeches) * 1.05), expand = FALSE) +
+  labs(
+    title = "Karl Öllinger was the Greens' most prolific speaker",
+    subtitle = paste(
+      "Plenary speeches of Green MPs since 1996 (XX. legislative period) against their years as Green MP",
+      "in this period. Each dot is one MP. Speeches as member of government are not counted.",
+      sep = "\n"
+    ),
+    caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
+  ) +
+  theme(panel.grid.major.x = element_line(color = "grey92"))
+```
+
+Since 1996, the `r nrow(df_speakers)` Green MPs gave
+`r scales::number(nrow(df_speeches), big.mark = ",")` speeches in the plenary of
+the National Council. The most prolific speaker by far was
+`r fn_speaker("speeches")$name`, with
+`r scales::number(fn_speaker("speeches")$speeches, big.mark = ",")` speeches in
+`r round(fn_speaker("speeches")$years)` years - more than any other Green MP,
+and at a pace of about `r round(fn_speaker("speeches")$per_year)` speeches per
+year. He is followed by Werner Kogler and Gabriela Moser, both of whom also sat
+in parliament for around 20 years. Relative to the time spent in parliament,
+`r fn_speaker("per_year")$name` stands out: in her
+`r round(fn_speaker("per_year")$years)` years as Green MP since 1996, she spoke
+`r round(fn_speaker("per_year")$per_year)` times a year on average.^[Only MPs with
+at least two years in parliament since 1996 are considered for this comparison.]
 
 # The break of 2017 and the return in 2019
 
