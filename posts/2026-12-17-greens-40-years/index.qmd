@@ -258,7 +258,90 @@ df_mps_long |> filter(is.na(birth_year)) |> distinct(pad_intern, name)
 
 # A new party enters parliament
 
-<!-- TODO: GP XVII cohort - age, gender, experience; Greens vs. SPÖ/ÖVP/FPÖ -->
+```{r}
+#| code-summary: "The National Council on 17 December 1986"
+df_1986 <- df_mps_long |>
+  filter(gp == 17) |>
+  mutate(party_s = factor(party_s, levels = rev(c("Greens", "FPÖ", "ÖVP", "SPÖ"))))
+
+df_1986_summary <- df_1986 |>
+  summarise(
+    n = n(),
+    n_female = sum(female),
+    median_age = median(age_at_start),
+    share_under_40 = mean(age_at_start < 40),
+    mean_years = mean(years_in_parliament),
+    .by = party_s
+  )
+
+fn_1986 <- \(party, var) df_1986_summary[[var]][df_1986_summary$party_s == party]
+```
+
+When the National Council convened for the first time after the election of
+November 1986, eight of its 183 members belonged to a party which had not
+existed a few years earlier: the Greens, then running as *Die Grüne Alternative -
+Liste Freda Meissner-Blau*. None of the eight had sat in parliament before. The
+MPs of the SPÖ, on the other hand, brought along
+`r scales::number(fn_1986("SPÖ", "mean_years"), accuracy = 0.1)` years of
+experience in the National Council on average, those of the ÖVP
+`r scales::number(fn_1986("ÖVP", "mean_years"), accuracy = 0.1)` years.
+
+```{r}
+#| code-summary: "Graph: age of MPs at the start of the XVII. legislative period"
+#| fig-height: 5
+#| fig-width: 8
+set.seed(1986)
+
+ggplot(df_1986, aes(x = age_at_start, y = party_s)) +
+  geom_jitter(aes(fill = if_else(female, "women", "men")),
+              shape = 21, color = "white", size = 2.6, stroke = 0.3,
+              width = 0, height = 0.2) +
+  # median on top of the points
+  geom_segment(
+    data = df_1986_summary,
+    aes(x = median_age, xend = median_age,
+        y = as.numeric(party_s) - 0.35, yend = as.numeric(party_s) + 0.35,
+        color = party_s == "Greens"),
+    linewidth = 1.3
+  ) +
+  ggrepel::geom_text_repel(
+    data = \(d) filter(d, party_s == "Greens"),
+    aes(label = str_remove_all(name, "^(Dr\\.|Mag\\.)\\s*")),
+    size = 2.7, color = "grey25", nudge_y = 0.45, direction = "x",
+    segment.color = "grey70", segment.size = 0.3, min.segment.length = 0, seed = 1
+  ) +
+  scale_fill_manual(values = c(women = "grey10", men = "grey70")) +
+  scale_color_manual(values = c(`TRUE` = col_greens, `FALSE` = "grey40"), guide = "none") +
+  scale_x_continuous(labels = \(x) paste(x, "yrs")) +
+  scale_y_discrete(labels = \(x) paste0(x, " (", table(df_1986$party_s)[x], ")")) +
+  labs(
+    title = "In 1986, the Greens were younger - but not more female",
+    subtitle = paste(
+      "Age of MPs on the first day of the XVII. legislative period (17 Dec 1986), by party.",
+      "Vertical lines: median age. Number of MPs in brackets. Age is based on the year of birth.",
+      sep = "\n"
+    ),
+    caption = txt_caption
+  ) +
+  theme(panel.grid.major.y = element_blank(), panel.grid.major.x = element_line(color = "grey92"))
+```
+
+The Greens were the youngest group in the new chamber. Their median MP was
+`r fn_1986("Greens", "median_age")` years old, compared to
+`r fn_1986("FPÖ", "median_age")` for the FPÖ, `r fn_1986("ÖVP", "median_age")`
+for the ÖVP and `r fn_1986("SPÖ", "median_age")` for the SPÖ. Three of the eight
+Green MPs were younger than 40 - among them Peter Pilz, at 32 the group's
+youngest member. Yet the group also included two of the three oldest newcomers
+of the chamber: Freda Meissner-Blau, the party's leading candidate, and the
+actor Herbert Fux, both born in 1927.
+
+What may come as a surprise, given the party's later record, is the gender
+balance. Freda Meissner-Blau was the only woman among the eight Green MPs. With
+`r scales::percent(fn_1986("Greens", "n_female") / fn_1986("Greens", "n"), accuracy = 0.1)`,
+the share of women in the Green group was exactly the same as in the SPÖ group
+(`r fn_1986("SPÖ", "n_female")` of `r fn_1986("SPÖ", "n")`) and lower than in the
+FPÖ group (`r fn_1986("FPÖ", "n_female")` of `r fn_1986("FPÖ", "n")`). This was
+to change quickly, as the last section of this post shows.
 
 # How much renewal?
 
