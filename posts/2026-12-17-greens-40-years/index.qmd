@@ -1,0 +1,590 @@
+---
+title: "40 years of Greens in Austria's National Council"
+description: |
+  On 17 December 1986 the Greens entered Austria's National Council for the
+  first time. Using {ParlAT}, this post traces how the Green parliamentary group
+  changed over four decades: renewal and experience, the 2017-2019 break,
+  gender, age, and long parliamentary careers - and how the Greens compare to
+  the other parties.
+date: 2026-12-17
+date-modified: last-modified
+categories:
+  - Austria
+  - parliament
+  - ParlAT
+draft: true
+reference-location: margin
+knitr:
+  opts_chunk:
+    code-fold: show
+    collapse: true
+    dev: "ragg_png"
+---
+
+# Just the results, please {.unnumbered}
+
+<!-- TODO: key graphs once the analysis is done -->
+
+# Context
+
+<!-- TODO: 1986, eight MPs, Freda Meissner-Blau; question: how does a
+parliamentary group change over four decades? -->
+
+# Load packages
+
+```{r}
+#| code-summary: "Load packages"
+library(tidyverse)
+library(ParlAT)
+
+# Anchor here() to the project root; errors if the R session started outside it.
+here::i_am("posts/2026-12-17-greens-40-years/index.qmd")
+
+dir_post <- here::here("posts", "2026-12-17-greens-40-years")
+dir_data <- fs::path(dir_post, "data_interim")
+```
+
+```{r}
+#| code-summary: "Graph theme, colors and caption"
+#| code-fold: true
+theme_post <- function() {
+  theme_minimal(base_size = 11) %+replace%
+    theme(
+      plot.title = element_text(size = rel(1.3), face = "bold", hjust = 0,
+                                margin = margin(b = 0.2, unit = "cm")),
+      plot.subtitle = element_text(size = rel(0.9), color = "grey30", hjust = 0,
+                                   lineheight = 1.1, margin = margin(b = 0.4, unit = "cm")),
+      plot.title.position = "plot",
+      plot.caption.position = "plot",
+      plot.caption = element_text(hjust = 0, color = "grey40", size = rel(0.75),
+                                  margin = margin(t = 0.35, unit = "cm")),
+      axis.title = element_blank(),
+      axis.text = element_text(size = rel(0.8), color = "grey30"),
+      panel.grid.minor = element_blank(),
+      panel.grid.major.x = element_blank(),
+      panel.grid.major.y = element_line(color = "grey92", linewidth = 0.3),
+      legend.position = "top",
+      legend.justification = "left",
+      legend.location = "plot",
+      legend.title = element_blank(),
+      strip.text = element_text(face = "bold", hjust = 0, size = rel(0.95),
+                                margin = margin(t = 0.3, b = 0.15, unit = "cm"))
+    )
+}
+theme_set(theme_post())
+
+# MP status: same terms as in the post on MPs' prior experience (2024)
+# palette checked for colour-vision deficiencies (protan/deutan/tritan)
+vec_status_colors <- c(newcomer = "#E8710A", remainer = "#2E5EAA", returnee = "#A3203A")
+
+col_greens <- get_party_colors("GRÜNE")[[1]]
+vec_parties <- c("Greens", "SPÖ", "ÖVP", "FPÖ", "NEOS")
+
+txt_caption <- "Data: Austrian Parliament via {ParlAT}. MPs on the first day of each legislative period. Analysis: Roland Schmidt | https://werk.statt.codes"
+```
+
+# Get data
+
+The analysis rests on three pieces of data:
+
+1. the start and end dates of all legislative periods (`get_legis_periods()`),
+2. all mandate spells in the National Council since 1920 (`get_mps()`), so that
+   "new MP" really means *never before a member of the National Council*, and
+   not just "first appearance since 1986",
+3. the year of birth of all MPs who sat in the National Council since GP XVII
+   (1986), taken from the short biography on each MP's page.
+
+The data are retrieved once and cached in `data_interim/`.
+
+```{r}
+#| code-summary: "Retrieve data (run once, results are cached)"
+#| eval: false
+
+# legislative periods
+df_gp <- get_legis_periods() |>
+  filter(!is.na(legis_period)) |>
+  transmute(gp = as.integer(legis_period), gp_abbrev = legis_period_abbrev,
+            gp_start = date_start, gp_end = date_end)
+
+# all mandate spells in the National Council, GP I-XXVIII
+# (legis_period = "all" is documented but currently rejected, hence map())
+df_mps_raw <- map(1:28, \(gp) get_mps(institution = "NR", legis_period = gp, echo = FALSE)) |>
+  list_rbind()
+
+# year of birth from the MP's biography page (not part of the list endpoints)
+fn_get_birth_year <- function(id) {
+  j <- tryCatch(
+    ParlAT:::.parlat_parse_detail_json(
+      ParlAT:::.parlat_fetch_detail_json_text(paste0("https://www.parlament.gv.at/person/", id)),
+      simplifyVector = FALSE
+    )$data,
+    error = \(e) NULL
+  )
+  txt <- j$content$biografie$kurzbiografie$gebtext %||% NA_character_
+  tibble(pad_intern = id, birth_text = txt, birth_year = as.integer(str_extract(txt, "\\d{4}")))
+}
+
+# only MPs who sat in the National Council from GP XVII (1986) onwards
+ids_since_1986 <- df_mps_raw |>
+  filter(legis_period %in% as.character(as.roman(17:28))) |>
+  distinct(pad_intern) |>
+  pull()
+
+df_birth <- map(ids_since_1986, fn_get_birth_year, .progress = TRUE) |>
+  list_rbind()
+
+write_rds(df_gp, fs::path(dir_data, "df_gp.rds"))
+write_rds(df_mps_raw, fs::path(dir_data, "df_mps_raw.rds"))
+write_rds(df_birth, fs::path(dir_data, "df_birth.rds"))
+```
+
+```{r}
+#| code-summary: "Load cached data"
+df_gp <- read_rds(fs::path(dir_data, "df_gp.rds")) |> as_tibble()
+df_mps_raw <- read_rds(fs::path(dir_data, "df_mps_raw.rds"))
+df_birth <- read_rds(fs::path(dir_data, "df_birth.rds"))
+```
+
+# Prepare data
+
+## Mandate spells
+
+`get_mps()` returns one row per MP and legislative period; the list-column
+`mp_details` holds the individual mandate spells, already cut at the borders of
+the legislative period. Party affiliation is taken from the parliamentary group
+where it matters: an MP who left the Green club (e.g. Peter Pilz in July 2017)
+is still labelled "Die Grünen" in the `party` column.
+
+```{r}
+#| code-summary: "Unnest mandate spells and harmonise party labels"
+df_spells <- df_mps_raw |>
+  unnest(mp_details, names_sep = ".") |>
+  rename_with(\(x) sub("^mp_details\\.", "", x)) |>
+  transmute(
+    pad_intern, name, gender, party, parl_group,
+    state = electoral_district_state,
+    start = mandate_date_start,
+    end = coalesce(mandate_date_end, today()) # ongoing mandates are censored today
+  ) |>
+  distinct(pad_intern, start, end, .keep_all = TRUE) |>
+  mutate(party_s = case_when(
+    str_detect(parl_group, "ohne Klub") ~ "no club",
+    str_detect(party, "Grün") ~ "Greens",
+    str_detect(party, "Sozial") ~ "SPÖ",
+    str_detect(party, "Volkspartei") ~ "ÖVP",
+    str_detect(party, "Freiheitlich") ~ "FPÖ",
+    str_detect(party, "NEOS") ~ "NEOS",
+    .default = party
+  ))
+
+# contiguous blocks of membership (merges spells split at GP borders)
+df_blocks <- df_spells |>
+  arrange(pad_intern, start) |>
+  group_by(pad_intern) |>
+  mutate(
+    new_block = start > lag(cummax(as.numeric(end)), default = -Inf) + 1,
+    block_id = cumsum(new_block)
+  ) |>
+  group_by(pad_intern, block_id) |>
+  summarise(block_start = min(start), block_end = max(end), .groups = "drop")
+```
+
+## MPs at the start of each legislative period
+
+The unit of analysis is the group of MPs sitting on the **first day** of a
+legislative period. MPs who joined later as replacements are left out of the
+period comparisons (but are part of the career data).
+
+```{r}
+#| code-summary: "MPs on the first day of each legislative period, with prior experience"
+df_cohort <- df_gp |>
+  filter(gp >= 17) |>
+  cross_join(df_spells) |>
+  # end > gp_start drops one-day mandates on the first day (e.g. 13 MPs on
+  # 15 Jan 1996 who were sworn in and resigned the same day)
+  filter(start <= gp_start, end > gp_start) |>
+  distinct(gp, pad_intern, .keep_all = TRUE)
+
+# prior experience = actual days in the National Council before the period's start
+df_prior <- df_cohort |>
+  select(gp, gp_start, pad_intern) |>
+  inner_join(df_blocks, by = "pad_intern", relationship = "many-to-many") |>
+  filter(block_start < gp_start) |>
+  summarise(
+    prior_days = sum(as.numeric(pmin(block_end, gp_start - 1) - block_start + 1)),
+    .by = c(gp, pad_intern)
+  )
+
+# in office the day before the period started?
+df_in_prev <- df_gp |>
+  cross_join(df_spells) |>
+  filter(start <= gp_start - 1, end >= gp_start - 1) |>
+  distinct(gp, pad_intern) |>
+  mutate(continuous_mandate = TRUE)
+
+df_mps_long <- df_cohort |>
+  left_join(df_prior, by = c("gp", "pad_intern")) |>
+  left_join(df_in_prev, by = c("gp", "pad_intern")) |>
+  left_join(select(df_birth, pad_intern, birth_year), by = "pad_intern") |>
+  mutate(
+    prior_days = coalesce(prior_days, 0),
+    years_in_parliament = prior_days / 365.25,
+    continuous_mandate = coalesce(continuous_mandate, FALSE),
+    new_mp = prior_days == 0,
+    returned_mp = !new_mp & !continuous_mandate,
+    # newcomer: never before in the National Council
+    # returnee:  prior experience, but not in office on the day before the period started
+    # remainer:  in office on the day before the period started
+    status = case_when(new_mp ~ "newcomer", returned_mp ~ "returnee", .default = "remainer") |>
+      factor(levels = c("newcomer", "returnee", "remainer")),
+    female = gender == "female",
+    age_at_start = year(gp_start) - birth_year # +/- 1 year, only the year of birth is used
+  )
+```
+
+```{r}
+#| code-summary: "Checks"
+#| include: false
+
+# size of the chamber at the start of each period (should be 183 from GP XVII on)
+df_mps_long |> count(gp)
+
+# Greens per period
+df_mps_long |> filter(party_s == "Greens") |> count(gp)
+
+# missing years of birth
+df_mps_long |> filter(is.na(birth_year)) |> distinct(pad_intern, name)
+```
+
+# A new party enters parliament
+
+<!-- TODO: GP XVII cohort - age, gender, experience; Greens vs. SPÖ/ÖVP/FPÖ -->
+
+# How much renewal?
+
+A parliamentary group is never just the continuation of the previous one. With
+every election some MPs leave, others enter the chamber for the first time, and
+some come back after a break. To get a handle on how much a group renews itself,
+I look at the MPs sitting in the National Council on the **first day** of each
+legislative period and sort them into three groups (the same terms I used in an
+[earlier post on MPs' prior experience](../2024-10-24-mps-experience/index.qmd)):
+
+- **Newcomers** have never been members of the National Council before. To make
+  sure that "new" really means new, prior mandates are checked all the way back
+  to 1920, not only since 1986.
+- **Returnees** have been MPs before, but were not in office on the day before
+  the legislative period started.
+- **Remainers** were in office on that day, i.e. they were re-elected.
+
+Prior experience is measured as the number of days an MP actually held a seat
+in the National Council before the start of the period, converted into years.
+Counting days rather than legislative periods matters, since periods differ
+considerably in length - the XIX. legislative period lasted only 14 months,
+the XXIV. five years.
+
+```{r}
+#| code-summary: "Summarise status and experience per party and legislative period"
+df_party_gp <- df_mps_long |>
+  filter(party_s %in% vec_parties) |>
+  summarise(
+    n = n(),
+    share_newcomer = mean(status == "newcomer"),
+    share_returnee = mean(status == "returnee"),
+    mean_years = mean(years_in_parliament),
+    median_years = median(years_in_parliament),
+    share_female = mean(female),
+    median_age = median(age_at_start),
+    .by = c(gp, gp_abbrev, gp_start, party_s)
+  ) |>
+  mutate(party_s = factor(party_s, levels = vec_parties))
+
+# axis labels: legislative period + year of its start
+vec_gp_labels <- df_gp |>
+  filter(gp >= 17) |>
+  mutate(label = paste0(gp_abbrev, "\n", year(gp_start))) |>
+  pull(label, name = gp)
+```
+
+The graph below shows the result for the Greens and the four other parties
+currently represented in the National Council.
+
+```{r}
+#| code-summary: "Graph: newcomers, returnees and remainers per party"
+#| fig-height: 9
+#| fig-width: 8
+df_status <- df_mps_long |>
+  filter(party_s %in% vec_parties) |>
+  count(gp, party_s, status) |>
+  mutate(share = n / sum(n), n_party = sum(n), .by = c(gp, party_s)) |>
+  mutate(party_s = factor(party_s, levels = vec_parties))
+
+# label only the share of newcomers, and only for the Greens
+df_status_labels <- df_status |>
+  filter(party_s == "Greens", status == "newcomer")
+
+df_status |>
+  ggplot(aes(x = factor(gp), y = share, fill = status)) +
+  geom_col(width = 0.75, color = "white", linewidth = 0.4) +
+  geom_text(
+    data = df_status_labels,
+    aes(y = 1, label = scales::percent(share, accuracy = 1)),
+    vjust = 1.5, size = 3, color = "white", fontface = "bold"
+  ) +
+  geom_text(
+    data = distinct(df_status, gp, party_s, n_party),
+    aes(x = factor(gp), y = 1, label = n_party), inherit.aes = FALSE,
+    vjust = -0.5, size = 2.6, color = "grey45"
+  ) +
+  facet_wrap(~party_s, ncol = 1) +
+  scale_x_discrete(labels = vec_gp_labels, drop = FALSE) +
+  scale_y_continuous(labels = scales::percent, breaks = c(0, 0.5, 1),
+                     expand = expansion(mult = c(0, 0.12))) +
+  scale_fill_manual(values = vec_status_colors) +
+  labs(
+    title = "Twice the Green group consisted almost entirely of newcomers",
+    subtitle = paste(
+      "MPs on the first day of each legislative period by prior experience in the National Council.",
+      "Newcomers had never been MPs before; returnees had been MPs, but not at the end of the",
+      "previous period; remainers were already in office. Numbers above bars: size of the group.",
+      sep = "\n"
+    ),
+    caption = txt_caption
+  )
+```
+
+Two periods stand out immediately. In 1986, the Green group was - by
+definition - made up entirely of newcomers: none of the eight MPs had sat in the
+National Council before. And in 2019, after two years outside parliament, 23 of
+the 26 Green MPs were newcomers. Only Werner Kogler and Sigrid Maurer had been
+Green MPs before; Alma Zadić had entered parliament in 2017 on the list of Peter
+Pilz and ran for the Greens in 2019. Apart from the founding period of NEOS in
+2013, no other parliamentary group since 1986 was renewed as thoroughly. The
+closest case is the FPÖ in
+2006, when 76 % of its MPs were newcomers - the result of the split of the
+BZÖ in 2005, which took a large part of the party's experienced MPs with it.
+
+Between these two breaks, the picture is far less spectacular. In 1996, after an
+early election only 14 months into the period, all nine Green MPs had already
+been in office before. Between 2002 and 2013, newcomers made up between 18 % and
+30 % of the group - a range in which the other parties moved as well. And the
+current group, elected in 2024, does not include a single newcomer: 13 of its
+16 MPs were re-elected, the other three - Werner Kogler, Leonore Gewessler and
+Alma Zadić - are returnees who had given up their seats when they joined the
+government in 2020.
+
+How exceptional are the Greens then? Averaged over all periods since 1986,
+41 % of Green MPs were newcomers, compared to 24 % for the SPÖ, 25 % for the
+ÖVP and 38 % for the FPÖ. However, this average is inflated by the founding
+period, in which every MP is necessarily new.^[The same applies to NEOS, who
+entered parliament in 2013. Excluding the first period of both parties, the
+share of newcomers is 35 % for the Greens and 39 % for NEOS.] Leaving 1986 out,
+the Greens' share drops to 35 % - on par with the FPÖ and clearly above the two
+traditional big parties, but not an outlier. The Greens renew themselves more
+than SPÖ and ÖVP, but what sets them apart are the two moments when they had to
+start (almost) from scratch.
+
+This becomes even clearer when looking at the experience the MPs brought with
+them. The graph below compares the average prior years in the National Council
+of Green MPs with those of each of the other parties.
+
+```{r}
+#| code-summary: "Graph: average prior experience, Greens vs. each other party"
+#| fig-height: 6
+#| fig-width: 8
+df_exp <- df_party_gp |>
+  # explicit NA rows break the line where a party was not in parliament (Greens 2017-2019)
+  complete(nesting(gp, gp_start), party_s) |>
+  filter(!(party_s == "NEOS" & gp < 25)) |>
+  select(gp, gp_start, party_s, mean_years)
+
+df_exp_greens <- filter(df_exp, party_s == "Greens")
+
+# one panel per comparison party; the Greens are repeated in every panel
+df_exp_other <- df_exp |>
+  filter(party_s != "Greens") |>
+  mutate(panel = factor(party_s, levels = vec_parties[-1]))
+
+df_exp_greens_panels <- df_exp_greens |>
+  select(-party_s) |>
+  cross_join(distinct(df_exp_other, panel))
+
+ggplot(mapping = aes(x = gp_start, y = mean_years)) +
+  geom_line(data = df_exp_other, aes(color = "party in panel"), linewidth = 0.7) +
+  geom_point(data = filter(df_exp_other, !is.na(mean_years)), aes(color = "party in panel"), size = 1.5) +
+  geom_line(data = df_exp_greens_panels, aes(color = "Greens"), linewidth = 1) +
+  geom_point(data = filter(df_exp_greens_panels, !is.na(mean_years)), aes(color = "Greens"), size = 1.8) +
+  facet_wrap(~panel, nrow = 2) +
+  scale_color_manual(values = c(Greens = col_greens, `party in panel` = "grey35"),
+                     breaks = c("Greens", "party in panel")) +
+  scale_x_date(date_breaks = "10 years", date_labels = "%Y") +
+  scale_y_continuous(labels = \(x) paste(x, "yrs"), limits = c(0, NA)) +
+  labs(
+    title = "Twice the Greens started from scratch",
+    subtitle = paste(
+      "Average prior years in the National Council of MPs on the first day of each legislative period.",
+      "The Greens were not in parliament 2017-2019.",
+      sep = "\n"
+    ),
+    caption = txt_caption
+  ) +
+  theme(panel.spacing.y = unit(0.6, "cm"))
+```
+
+Starting from zero in 1986, it took the Greens about two decades to catch up
+with the established parties. By 2006, the average Green MP had six years of
+experience in the National Council, roughly as much as the MPs of the SPÖ and
+the ÖVP; in 2013, with 6.6 years, the Greens were on par with them.
+The exit from parliament in 2017 wiped out this accumulated experience in one
+go: in 2019, the average Green MP had less than a year of prior experience. Yet
+the recovery was much faster than the first time. Since the 2019 group was
+largely re-elected in 2024, the Greens' MPs now bring along 5.6 years on average
+- more than those of the SPÖ.
+
+
+# Who stays?
+
+<!-- TODO: heatmap Green MPs x GP; timeline of the longest careers (df_blocks) -->
+
+# The break of 2017 and the return in 2019
+
+The general election of October 2017 ended with a shock for the Greens. With
+3.8 % of the vote, the party narrowly missed the 4 % threshold and, after 31
+years, lost its representation in the National Council. A few months earlier,
+long-time MP Peter Pilz had left the party after failing to secure a promising
+position on the party's list. He ran with his own list - and made it into
+parliament. Two other Green MPs, Bruno Rossmann and Wolfgang Zinggl, followed
+him. In 2019, the Greens came back with 13.9 % and 26 seats, their best result
+up to that point. But who came back with them?
+
+```{r}
+#| code-summary: "Track Green MPs from the XXV. to the XXVII. legislative period"
+gp25 <- filter(df_gp, gp == 25)
+gp26 <- filter(df_gp, gp == 26)
+
+# everybody who was a Green MP at some point during the XXV. period (2013-2017)
+df_greens_25 <- df_spells |>
+  filter(start <= gp25$gp_end, end >= gp25$gp_start, party_s == "Greens") |>
+  distinct(pad_intern)
+
+# MPs of the Liste Pilz during the XXV. period (2017-2019); MPs who left
+# the Liste Pilz club later on are counted as Liste Pilz as well
+df_pilz_26 <- df_spells |>
+  filter(start <= gp26$gp_end, end >= gp26$gp_start, party == "Liste Peter Pilz") |>
+  distinct(pad_intern)
+
+# Green MPs on the first day of the XXVII. period (2019)
+df_greens_27 <- df_mps_long |>
+  filter(gp == 27, party_s == "Greens") |>
+  distinct(pad_intern)
+
+df_break <- bind_rows(df_greens_25, df_greens_27) |>
+  distinct(pad_intern) |>
+  left_join(distinct(df_spells, pad_intern, name), by = "pad_intern") |>
+  mutate(
+    xxv = if_else(pad_intern %in% df_greens_25$pad_intern, "Greens", "not in parliament"),
+    xxvi = if_else(pad_intern %in% df_pilz_26$pad_intern, "Liste Pilz", "not in parliament"),
+    xxvii = if_else(pad_intern %in% df_greens_27$pad_intern, "Greens", "not in parliament"),
+    path = case_when(
+      xxvi == "Liste Pilz" ~ "via Liste Pilz",
+      xxv == "Greens" & xxvii == "Greens" ~ "returnee",
+      xxv == "Greens" ~ "left parliament",
+      .default = "newcomer"
+    ),
+    across(c(xxv, xxvi, xxvii), \(x) factor(x, levels = c("Greens", "Liste Pilz", "not in parliament")))
+  )
+
+df_break |> count(xxv, xxvi, xxvii, path)
+```
+
+```{r}
+#| code-summary: "Graph: from the XXV. to the XXVII. legislative period"
+#| warning: false
+#| fig-height: 6
+#| fig-width: 8
+vec_path_colors <- c(
+  "left parliament" = "grey75",
+  "via Liste Pilz" = unname(vec_status_colors["remainer"]),
+  "returnee" = unname(vec_status_colors["returnee"]),
+  "newcomer" = unname(vec_status_colors["newcomer"])
+)
+
+df_break |>
+  count(xxv, xxvi, xxvii, path) |>
+  ggplot(aes(axis1 = xxv, axis2 = xxvi, axis3 = xxvii, y = n)) +
+  ggalluvial::geom_alluvium(aes(fill = path), width = 0.25, alpha = 1, knot.pos = 0.4,
+                            color = "white", linewidth = 0.3) +
+  ggalluvial::geom_stratum(width = 0.25, fill = "white", color = "grey40", linewidth = 0.3) +
+  geom_text(
+    stat = ggalluvial::StatStratum,
+    aes(label = paste0(after_stat(stratum), "\n", after_stat(count))),
+    size = 2.9, lineheight = 0.9
+  ) +
+  scale_x_discrete(
+    limits = c("xxv", "xxvi", "xxvii"),
+    labels = c("XXV. period\n2013-2017", "XXVI. period\n2017-2019", "XXVII. period\n2019-2024"),
+    expand = expansion(add = 0.2)
+  ) +
+  scale_fill_manual(values = vec_path_colors, breaks = names(vec_path_colors)) +
+  scale_y_continuous(breaks = NULL) +
+  labs(
+    title = "Only two of the Green MPs of 2013-2017 returned in 2019",
+    subtitle = paste(
+      "All MPs who sat for the Greens during the XXV. period or on the first day of the",
+      "XXVII. period, and where they were in between.",
+      sep = "\n"
+    ),
+    caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
+  ) +
+  theme(panel.grid = element_blank(), axis.text.x = element_text(face = "bold"))
+```
+
+```{r}
+#| code-summary: "Experience of the Green group before and after the break"
+# prior years in the National Council as of a given date
+fn_years_by <- function(ids, cutoff) {
+  df_blocks |>
+    filter(pad_intern %in% ids, block_start <= cutoff) |>
+    summarise(years = sum(as.numeric(pmin(block_end, cutoff) - block_start + 1)) / 365.25,
+              .by = pad_intern)
+}
+
+# Green MPs on the last day of the XXV. period
+ids_greens_end_25 <- df_spells |>
+  filter(start <= gp25$gp_end, end >= gp25$gp_end, party_s == "Greens") |>
+  distinct(pad_intern) |>
+  pull()
+
+df_exp_end_25 <- fn_years_by(ids_greens_end_25, gp25$gp_end)
+df_exp_start_27 <- df_mps_long |> filter(gp == 27, party_s == "Greens")
+
+n_end_25 <- length(ids_greens_end_25)
+years_end_25 <- sum(df_exp_end_25$years)
+years_start_27 <- sum(df_exp_start_27$years_in_parliament)
+share_kogler_27 <- max(df_exp_start_27$years_in_parliament) / years_start_27
+```
+
+The graph tells a clear story. Of the `r n_end_25` MPs who sat for the Greens on
+the last day of the XXV. period, only two made it back in 2019: Werner Kogler,
+who had led the party back into parliament as its top candidate, and Sigrid
+Maurer. Peter Pilz, Bruno Rossmann and Wolfgang Zinggl sat for the Liste Pilz
+from 2017 to 2019; when the list (by then renamed JETZT) failed to re-enter
+parliament in 2019, their parliamentary careers ended as well. The only route
+running the other way is Alma Zadić's, who entered parliament in 2017 with the
+Liste Pilz and returned in 2019 as a Green MP. Everybody else in the Green
+group of 2019 - 23 of 26 MPs - had never sat in the National Council before.
+
+In terms of experience, the break was even more drastic than the turnover in
+heads suggests. On the last day before the exit, the `r n_end_25` Green MPs
+together had `r round(years_end_25)` years of experience in the National
+Council, `r scales::number(years_end_25 / n_end_25, accuracy = 0.1)` years per
+MP. The 26 MPs of 2019 brought along `r round(years_start_27)` years in total -
+and `r scales::percent(share_kogler_27, accuracy = 1)` of these were accounted
+for by Werner Kogler alone.
+
+# Younger, more female, more dynamic?
+
+<!-- TODO: share of women and median age per party over time -->
+
+# Conclusion
+
+<!-- TODO -->
