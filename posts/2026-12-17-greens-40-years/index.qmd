@@ -345,6 +345,15 @@ write_rds(
   ),
   fs::path(dir_data, "df_speeches_check_19.rds")
 )
+# items put forward by MPs (written questions, motions, resolution motions) with
+# the Parliament's keywords; keywords are available from the XX. period (1996) on
+df_items <- map(20:28, \(gp) get_items(institution = "NR", legis_period = gp, echo = FALSE) |>
+  mutate(gp = gp)) |>
+  list_rbind() |>
+  filter(item_type %in% c("J", "A", "UEA")) |>
+  select(gp, date, item_type, item_number_type, item_url, subject, keywords, parl_group)
+
+write_rds(df_items, fs::path(dir_data, "df_items.rds"), compress = "xz")
 write_rds(df_gp, fs::path(dir_data, "df_gp.rds"))
 write_rds(df_mps_raw, fs::path(dir_data, "df_mps_raw.rds"))
 write_rds(df_birth, fs::path(dir_data, "df_birth.rds"))
@@ -1590,6 +1599,239 @@ youngest group in the National Council. Overall, they had the youngest group in
 `r sum(df_youngest$rank_age == 1)` of the `r nrow(df_youngest)` periods in which
 they sat in parliament.^[Including one period in which they shared the lowest
 median age with another party.]
+
+# What did the Greens put on the agenda?
+
+<!-- TODO: three graphs on the Greens' agenda (items per period, themes over
+time, typical keywords); decide which to keep -->
+
+MPs do not only speak in debates whose agenda is largely set by the majority.
+They also put topics on the agenda themselves: with written questions to members
+of government, with motions for new laws, and with resolution motions. The
+Parliament assigns keywords from a fixed subject index to each of these items.
+These keywords are available from the XX. legislative period (1996) on, so the
+first ten years of the Greens in parliament are not covered here either.
+
+```{r}
+#| code-summary: "Items put forward by MPs and their keywords"
+df_items <- read_rds(fs::path(dir_data, "df_items.rds")) |>
+  mutate(
+    item_id = row_number(),
+    greens = map_lgl(parl_group, \(g) "GRÜNE" %in% g),
+    with_others = lengths(parl_group) > 1
+  )
+
+# keywords grouped into themes; generic keywords (e.g. "Bundesregierung III.
+# Sonstiges", "Öffentlicher Dienst") are not assigned to a theme
+vec_themes <- c(
+  "Environment & energy" = "Umweltschutz|Atomenergie|Energiewirtschaft|Elektrizität|Abfallwirtschaft|Wasserwirtschaft|Wasserrecht|Wasserbauten|Bergbau|Bundesforste|Raumordnung",
+  "Transport" = "^Verkehr|Straßen- und Brückenbau",
+  "Agriculture, food & animals" = "Land- und Forstwirtschaft|Lebensmittel|Tierschutz|Jagd und Fischerei",
+  "Social affairs & labour" = "Sozialversicherung|Sozialpolitik|Arbeitsmarkt|Arbeitsrecht|Löhne|Pensionssystem|Wohnungswesen|Pflege|Familienpolitik|Familienlastenausgleich|Opferfürsorge|Arbeitsinspektion|Betriebsräte|Arbeiterkammern",
+  "People with disabilities" = "Menschen mit Behinderung",
+  "Women & equality" = "Frauen und Gleichbehandlung",
+  "Migration & human rights" = "Ausländische Staatsangehörige|Flüchtlinge|Menschenrechte|Staatsbürger|Volksgruppen|Pässe und Ausweise",
+  "Democracy & control" = "Rechnungshof|Politische Parteien|Unvereinbarkeit|Wahlen|Volksanwaltschaft|Volksbegehren|Volksabstimmung|Volksbefragung|Bürgerinitiativen|Misstrauensanträge|Bundesverfassung|Verfassungs- und Verwaltungsgerichtsbarkeit|Bundesvermögen|Öffentliche Unternehmen|Verstaatlichte Betriebe",
+  "Security & justice" = "Sicherheitswesen|Strafrecht|Rechtspflege|Vereins- und Versammlungsrecht|Zivilrecht|Rechtsanwälte",
+  "Defence & neutrality" = "Landesverteidigung|Neutralität|Zivildienst|Zivilschutz",
+  "Europe & international" = "Europäische Integration|Außenpolitik|Entwicklungszusammenarbeit|Vereinte Nationen|Völkerrecht|Europarat",
+  "Health" = "^Gesundheit|Apotheken|Medikamentenversuche|Tabak",
+  "Education, science & culture" = "Bildungswesen|Wissenschaft und Forschung|Kunst und Kultur|Museen|Theater|Film|Bibliotheken|Archive|Elementarpädagogik|Jugend",
+  "Economy & finance" = "Steuern|Bundeshaushalt I\\.|Gewerbe|Handel|Kreditwesen|Wirtschaftspolitik|Preise|Fremdenverkehr|Finanzausgleich|Währung|Zollwesen|Vertragsversicherungen|Glücksspiel",
+  "Media & digital" = "Presse|Rundfunk|Post- und Fernmeldewesen|Telekommunikation|Internet|Datenverarbeitung|Information und Informationsverarbeitung"
+)
+
+df_item_kw <- df_items |>
+  select(item_id, gp, greens, keywords) |>
+  unnest(keywords) |>
+  filter(!is.na(keywords), keywords != "")
+
+df_kw_theme <- tibble(keywords = unique(df_item_kw$keywords)) |>
+  mutate(theme = map_chr(keywords, \(k) {
+    hit <- names(vec_themes)[str_detect(k, vec_themes)]
+    if (length(hit)) hit[1] else NA_character_
+  }))
+
+# share of items touching a theme, per period: Greens vs. all other groups
+df_theme_share <- df_item_kw |>
+  left_join(df_kw_theme, by = "keywords") |>
+  filter(!is.na(theme)) |>
+  distinct(item_id, gp, greens, theme) |>
+  count(gp, greens, theme) |>
+  complete(gp, greens, theme, fill = list(n = 0)) |>
+  left_join(count(df_items, gp, greens, name = "n_items"), by = c("gp", "greens")) |>
+  filter(n_items > 0) |>
+  mutate(share = n / n_items) |>
+  left_join(select(df_gp, gp, gp_start), by = "gp")
+
+fn_theme <- \(theme_name, period, is_greens = TRUE) {
+  df_theme_share$share[df_theme_share$theme == theme_name & df_theme_share$gp == period &
+                         df_theme_share$greens == is_greens]
+}
+```
+
+```{r}
+#| code-summary: "Graph: items put forward by the Greens per legislative period"
+#| fig-height: 5
+#| fig-width: 8
+df_green_items <- df_items |>
+  filter(greens) |>
+  mutate(kind = case_when(
+    item_type == "J" ~ "written questions",
+    with_others ~ "motions, jointly with other groups",
+    .default = "motions, Greens alone"
+  )) |>
+  count(gp, kind) |>
+  left_join(select(df_gp, gp, gp_abbrev, gp_start), by = "gp") |>
+  mutate(
+    period = fct_reorder(paste0(gp_abbrev, "\n", year(gp_start)), gp),
+    kind = factor(kind, levels = c("written questions", "motions, Greens alone",
+                                   "motions, jointly with other groups"))
+  )
+
+ggplot(df_green_items, aes(x = period, y = n, fill = kind)) +
+  geom_col(width = 0.7, color = "white", linewidth = 0.4) +
+  scale_fill_manual(values = c(`written questions` = col_greens,
+                               `motions, Greens alone` = "#4E6E12",
+                               `motions, jointly with other groups` = "grey65")) +
+  scale_y_continuous(labels = scales::label_number(big.mark = ","),
+                     expand = expansion(mult = c(0, 0.05))) +
+  labs(
+    title = "In government, the Greens hardly asked any questions",
+    subtitle = paste(
+      "Written questions and motions (incl. resolution motions) put forward by Green MPs per legislative period.",
+      "The Greens were in government from January 2020 to March 2025 (XXVII. period).",
+      sep = "\n"
+    ),
+    caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
+  ) +
+  theme(panel.grid.major.x = element_blank())
+```
+
+```{r}
+#| code-summary: "Graph: themes of the items, Greens vs. other groups"
+#| fig-height: 9
+#| fig-width: 9
+# order themes by how distinctive they are for the Greens (over all periods)
+vec_theme_order <- df_theme_share |>
+  summarise(share = mean(share), .by = c(theme, greens)) |>
+  pivot_wider(names_from = greens, values_from = share) |>
+  mutate(ratio = `TRUE` / `FALSE`) |>
+  arrange(desc(ratio)) |>
+  pull(theme)
+
+df_theme_plot <- df_theme_share |>
+  mutate(
+    theme = factor(theme, levels = vec_theme_order),
+    who = if_else(greens, "Greens", "all other groups")
+  ) |>
+  # break the Greens' line where they had no items (XXVI. period)
+  complete(nesting(gp, gp_start), theme, who) |>
+  filter(!(who == "all other groups" & is.na(share)))
+
+ggplot(df_theme_plot, aes(x = gp_start, y = share, color = who)) +
+  geom_line(linewidth = 0.8, na.rm = TRUE) +
+  geom_point(size = 1.3, na.rm = TRUE) +
+  facet_wrap(~theme, ncol = 5, labeller = label_wrap_gen(22)) +
+  scale_color_manual(values = c(Greens = col_greens, `all other groups` = "grey55")) +
+  scale_x_date(breaks = as.Date(paste0(c(2000, 2020), "-01-01")), date_labels = "%Y") +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(
+    title = "From niche topics to a broad profile",
+    subtitle = paste(
+      "Share of written questions and motions touching a theme (based on the Parliament's keywords), per legislative period.",
+      "An item can touch several themes. Themes ordered by how distinctive they are for the Greens.",
+      sep = "\n"
+    ),
+    caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
+  ) +
+  theme(panel.grid.major.x = element_line(color = "grey95"), panel.spacing = unit(0.4, "cm"),
+        strip.text = element_text(size = rel(0.8)))
+```
+
+```{r}
+#| code-summary: "Table: the most typical keywords of the Greens per legislative period"
+# procedural or generic keywords say nothing about the content
+vec_kw_procedural <- c("Erste Lesungen", "Dringliche", "Anfragen", "Anträge", "Abstimmungen",
+                       "namentliche", "Sonstige Geschäftsordnungsangelegenheiten", "Vereinbarungen")
+
+# keywords that are much more frequent among the Greens' items than among those
+# of the other groups (ratio of shares), with a minimum share of 1 %;
+# sub-headings of a keyword (e.g. "Sozialversicherung I.", "... V.") are merged
+df_typical_kw <- df_item_kw |>
+  mutate(keywords = str_remove(keywords, "\\s+[IVX]+\\.\\s+.*$")) |>
+  filter(!keywords %in% vec_kw_procedural, !str_detect(keywords, "Sonstiges$")) |>
+  distinct(item_id, gp, greens, keywords) |>
+  count(gp, greens, keywords) |>
+  left_join(count(df_items, gp, greens, name = "n_items"), by = c("gp", "greens")) |>
+  mutate(share = n / n_items) |>
+  select(gp, greens, keywords, share) |>
+  pivot_wider(names_from = greens, values_from = share, values_fill = 0, names_prefix = "greens_") |>
+  filter(greens_TRUE >= 0.01) |>
+  mutate(ratio = greens_TRUE / pmax(greens_FALSE, 0.001)) |>
+  slice_max(ratio, n = 5, by = gp, with_ties = FALSE) |>
+  left_join(select(df_gp, gp, gp_abbrev, gp_start), by = "gp")
+
+df_typical_kw |>
+  summarise(keywords = paste(keywords, collapse = " · "), .by = c(gp, gp_abbrev, gp_start)) |>
+  arrange(gp) |>
+  transmute(`Legislative period` = paste0(gp_abbrev, " (", year(gp_start), ")"),
+            `Most typical keywords of the Greens` = keywords) |>
+  knitr::kable(caption = paste(
+    "The five keywords with the highest over-representation among the Greens' written questions",
+    "and motions compared with those of all other groups (minimum share: 1 %)."
+  ))
+```
+
+```{r}
+#| code-summary: "Key figures on the Greens' agenda"
+df_green_questions <- df_items |> filter(greens, item_type == "J") |> count(gp)
+n_questions_opposition <- range(df_green_questions$n[df_green_questions$gp != 27])
+n_questions_government <- df_green_questions$n[df_green_questions$gp == 27]
+n_motions_alone_27 <- df_items |>
+  filter(greens, gp == 27, item_type != "J", !with_others) |>
+  nrow()
+
+df_theme_avg <- df_theme_share |>
+  summarise(share = mean(share), .by = c(theme, greens))
+fn_theme_avg <- \(theme_name, is_greens) df_theme_avg$share[df_theme_avg$theme == theme_name & df_theme_avg$greens == is_greens]
+```
+
+The first graph shows how much the Greens' parliamentary work depends on their
+role. In opposition, Green MPs asked between
+`r scales::number(n_questions_opposition[1], big.mark = ",")` and
+`r scales::number(n_questions_opposition[2], big.mark = ",")` written questions
+per legislative period - written questions being one of the opposition's main
+instruments of control. In government, this number fell to
+`r n_questions_government`, and all but `r n_motions_alone_27` of their motions
+were joint motions, almost all of them together with their coalition partner ÖVP.
+
+The themes of these items show both continuity and change. Environment and
+energy remained the Greens' trademark throughout: on average,
+`r scales::percent(fn_theme_avg("Environment & energy", TRUE), accuracy = 1)` of
+their items touched the theme, compared with
+`r scales::percent(fn_theme_avg("Environment & energy", FALSE), accuracy = 1)`
+among the other groups. Other topics which distinguished the Greens in their
+early years lost weight. The situation of people with disabilities, for
+example, was among the five most typical Green keywords in every legislative
+period from 1996 to 2013, and accounted for up to
+`r scales::percent(max(df_theme_share$share[df_theme_share$greens & df_theme_share$theme == "People with disabilities"]), accuracy = 1)`
+of their items; since 2019, the Greens have hardly differed from the other
+groups in this respect. Transport and agriculture show a similar pattern.
+At the same time, the Greens increasingly turned to the topics which dominate
+the agenda of the other parties as well: the share of their items concerning
+security and justice rose from
+`r scales::percent(fn_theme("Security & justice", 20), accuracy = 1)` in 1996 to
+`r scales::percent(fn_theme("Security & justice", 28), accuracy = 1)` in the
+current legislative period - close to the level among the other groups. Over
+four decades, the Greens have thus developed from a party with a distinct set
+of niche topics into a parliamentary group with a broad profile, which still
+puts more emphasis on the environment than the others.^[The keywords are a
+fixed subject index of the Parliament and partly rather coarse; e.g., there is
+no separate keyword for climate protection, which is covered by environmental
+protection and energy. The government period 2020-2025 is a special case: the
+joint motions with the ÖVP reflect the coalition's programme rather than the
+Greens' own priorities alone.]
 
 # Conclusion
 
