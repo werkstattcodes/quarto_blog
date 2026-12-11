@@ -7,6 +7,8 @@
 #   12.58
 #   Abgeordneter Dr. Pilz (Grüne): Herr Präsident! ...
 # The duration is the time between this stamp and the next one.
+#
+# Expects the tidyverse (stringr, purrr, dplyr, tidyr, tibble, readr) to be attached.
 
 # --- parsing -----------------------------------------------------------------
 
@@ -31,10 +33,15 @@ rx_any_speaker <- paste0(
 
 # question time is not a debate (and not included in the later structured data)
 rx_qt_start <- "(gelangen|kommen)( nun| jetzt)? zur Fragestunde"
-rx_qt_end <- "Fragestunde ist (somit |damit )?beendet|(damit|somit) ist die Fragestunde beendet|Fragestunde beendet"
+rx_qt_end <- paste(
+  "Fragestunde ist (somit |damit )?beendet",
+  "(damit|somit) ist die Fragestunde beendet",
+  "Fragestunde beendet",
+  sep = "|"
+)
 
 fn_parse_sitting <- function(file) {
-  txt <- readr::read_file(file)
+  txt <- read_file(file)
   stamp_loc <- str_locate_all(txt, rx_stamp)[[1]]
   stamp_val <- str_match_all(txt, rx_stamp)[[1]]
   df_stamps <- tibble(
@@ -47,13 +54,18 @@ fn_parse_sitting <- function(file) {
   spk_val <- str_match_all(txt, rx_speaker)[[1]]
   if (nrow(spk_loc) == 0) return(tibble())
 
-  # span of question time: from its announcement to "... beendet" (or the next stamp)
+  # span of question time: from its announcement to "... beendet"; without that
+  # phrase, up to the next stamp; without a later stamp, to the end of the text
   qt_start <- str_locate(txt, rx_qt_start)[1, "start"]
   qt_end <- NA_integer_
   if (!is.na(qt_start)) {
-    e <- str_locate(str_sub(txt, qt_start), rx_qt_end)[1, "end"]
-    if (is.na(e)) e <- (df_stamps |> filter(pos_start > qt_start))$pos_start[1] - qt_start
-    qt_end <- qt_start + e
+    qt_end <- qt_start + str_locate(str_sub(txt, qt_start), rx_qt_end)[1, "end"]
+    if (is.na(qt_end)) {
+      qt_end <- df_stamps$pos_start[df_stamps$pos_start > qt_start][1]
+    }
+    if (is.na(qt_end)) {
+      qt_end <- str_length(txt)
+    }
   }
 
   tibble(
@@ -61,36 +73,47 @@ fn_parse_sitting <- function(file) {
     name_raw = str_squish(spk_val[, 3]),
     party_raw = str_squish(spk_val[, 4])
   ) |>
-    filter(is.na(qt_start) | is.na(qt_end) | pos < qt_start | pos > qt_end) |>
+    filter(is.na(qt_start) | pos < qt_start | pos > qt_end) |>
     mutate(
       # start: a stamp right before the speaker line
       start_min = map_dbl(pos, \(p) {
         s <- df_stamps |> filter(pos_end < p, p - pos_end <= 6)
-        if (nrow(s)) s$minutes[nrow(s)] else NA_real_
+        if (nrow(s) > 0) s$minutes[nrow(s)] else NA_real_
       }),
       # end: the next stamp - unless somebody else starts speaking before it
       # (otherwise a speech without stamp would be added to the previous one)
       end_pos = map_dbl(pos, \(p) {
         s <- df_stamps |> filter(pos_start > p)
-        if (!nrow(s)) return(NA_real_)
+        if (nrow(s) == 0) {
+          return(NA_real_)
+        }
         next_other <- other_speakers[other_speakers > p + 5][1]
-        if (!is.na(next_other) && next_other < s$pos_start[1]) return(NA_real_)
+        if (!is.na(next_other) && next_other < s$pos_start[1]) {
+          return(NA_real_)
+        }
         s$pos_start[1]
       }),
       end_min = df_stamps$minutes[match(end_pos, df_stamps$pos_start)],
       duration = end_min - start_min,
       duration = if_else(!is.na(duration) & duration < -12 * 60, duration + 24 * 60, duration),
-      words = map2_int(pos, end_pos, \(p, e) if (is.na(e)) NA_integer_ else str_count(str_sub(txt, p, e), "\\S+"))
+      words = map2_int(pos, end_pos, \(p, e) {
+        if (is.na(e)) NA_integer_ else str_count(str_sub(txt, p, e), "\\S+")
+      })
     )
 }
 
 # --- matching speakers to Green MPs -----------------------------------------
 
 fn_surname <- function(x) {
-  x |> str_remove(",.*$") |> str_remove_all("\\S*\\.\\S*\\s*") |> str_squish() |> word(-1)
+  x |>
+    str_remove(",.*$") |>              # post-nominal titles
+    str_remove_all("\\S*\\.\\S*\\s*") |> # pre-nominal titles (Dr., Mag., ...)
+    str_squish() |>
+    word(-1)
 }
 
-# OCR errors in short names which the fuzzy matching below cannot resolve
+# OCR errors in short names which the fuzzy matching below cannot resolve.
+# Exact lookups, not regexes: "\\Vabl" is the OCR string \Vabl (with a backslash).
 ocr_fix <- c(
   "Wahl" = "Wabl", "\\Vabl" = "Wabl", "'Vabl" = "Wabl", "\\-Vabl" = "Wabl",
   "\\rVabl" = "Wabl", "Wabl. Abgeordneter Wahl" = "Wabl",
@@ -121,7 +144,11 @@ fn_match_greens <- function(df, df_green_mps) {
   # 2nd pass: known OCR errors, and names with spaces inside ("Karl Ö l linger")
   pass2 <- df |>
     anti_join(filter(pass1, !is.na(pad1)), by = "row") |>
-    mutate(collapsed = str_to_lower(str_remove_all(coalesce(ocr_fix[name_raw], name_raw), "[^[:alpha:]]"))) |>
+    mutate(
+      collapsed = coalesce(ocr_fix[name_raw], name_raw) |>
+        str_remove_all("[^[:alpha:]]") |>
+        str_to_lower()
+    ) |>
     select(row, date, collapsed) |>
     inner_join(mutate(df_green_mps, surname = str_to_lower(fn_surname(name))),
                join_by(between(date, start, end)), relationship = "many-to-many") |>
@@ -138,11 +165,12 @@ fn_match_greens <- function(df, df_green_mps) {
 # --- plausibility of durations -----------------------------------------------
 
 # OCR errors in time stamps produce absurd durations (e.g. "11.38" read for "0.38").
-# Durations are kept only if the speaking rate is plausible. Calibrated against the
+# Durations are kept only if they are positive and the speaking rate is plausible.
+# Calibrated against the
 # structured data of the XIX. period: correctly measured speeches lie between 95
 # and 177 words per minute (1st and 99th percentile).
 fn_plausible_duration <- function(duration, words) {
-  ok <- !is.na(duration) &
+  ok <- !is.na(duration) & duration > 0 &
     ((duration >= 1 & between(words / duration, 80, 200)) | (duration < 1 & words <= 200))
   if_else(ok, duration, NA_real_)
 }

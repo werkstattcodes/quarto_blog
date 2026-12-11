@@ -46,8 +46,8 @@ knitr:
   niche topics such as disability faded, while security and justice gained
   weight. In government, the number of written questions by Green MPs fell
   from well over a thousand to 271 per period.
-<!-- TODO: replace hard-coded figures in this list with inline R once the
-choice of graphs is final -->
+<!-- The figures in this list are checked against the data in the last chunk
+of the post; update both together. -->
 
 # Context
 
@@ -129,7 +129,17 @@ vec_status_colors <- c(newcomer = "#E8710A", remainer = "#2E5EAA", returnee = "#
 col_greens <- get_party_colors("GRÜNE")[[1]]
 vec_parties <- c("Greens", "SPÖ", "ÖVP", "FPÖ", "NEOS")
 
-txt_caption <- "Data: Austrian Parliament via {ParlAT}. MPs on the first day of each legislative period. Analysis: Roland Schmidt | https://werk.statt.codes"
+# the data were downloaded on this day; ongoing mandates end here, so results
+# do not depend on the day the post is rendered
+date_data <- as.Date("2026-12-11")
+
+# the Greens were in government during the XXVII. period (January 2020 - March 2025)
+gp_government <- 27
+
+txt_caption_data <- "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
+txt_caption <- str_replace(
+  txt_caption_data, "\\. Analysis", ". MPs on the first day of each legislative period. Analysis"
+)
 
 # ParlAT's party colours; NEOS and SPÖ are hard to tell apart,
 # so lines in single-panel graphs are also labelled directly
@@ -138,14 +148,36 @@ vec_party_colors <- get_party_colors(c("GRÜNE", "SPÖ", "ÖVP", "FPÖ", "NEOS")
 ```
 
 ```{r}
-#| code-summary: "Helper: plot a metric per party over time (one panel or one panel per party)"
+#| code-summary: "Helpers"
+# a single value from a summary table, for inline use in the text; fails loudly
+# instead of silently printing nothing if the conditions do not match one row
+fn_lookup <- function(df, var, ...) {
+  x <- filter(df, ...)[[var]]
+  if (length(x) != 1) {
+    cli::cli_abort("Lookup of {.var {var}} returned {length(x)} values instead of 1.")
+  }
+  x
+}
+
+# "MM:SS" -> minutes (and "HH:MM" -> hours)
+fn_minutes <- function(x) {
+  as.numeric(str_extract(x, "^\\d+")) + as.numeric(str_extract(x, "\\d+$")) / 60
+}
+
+# NEOS entered parliament in the XXV. period (2013); explicit NA rows created by
+# complete() are only needed for the Greens' break 2017-2019
+fn_drop_neos_early <- function(df) {
+  filter(df, !(party_s == "NEOS" & gp_start < df_gp$gp_start[df_gp$gp == 25]))
+}
+
+# plot a metric per party over time, in one panel or one panel per party;
 # df needs: gp_start, party_s, value; optionally lo and hi for vertical bars
-fn_plot_party_metric <- function(df, variant = c("one_panel", "facets"),
-                                 title, subtitle, y_labels, caption = txt_caption) {
+fn_plot_party_metric <- function(df, title, subtitle, y_labels,
+                                 variant = c("one_panel", "facets"), caption = txt_caption) {
   variant <- match.arg(variant)
   df <- df |>
     complete(gp_start, party_s) |>
-    filter(!(party_s == "NEOS" & gp_start < as.Date("2013-01-01"))) |>
+    fn_drop_neos_early() |>
     mutate(party_s = factor(party_s, levels = vec_parties), is_greens = party_s == "Greens")
   has_bars <- all(c("lo", "hi") %in% names(df))
 
@@ -173,13 +205,16 @@ fn_plot_party_metric <- function(df, variant = c("one_panel", "facets"),
   } else {
     p <- ggplot(df, aes(x = gp_start, y = value, color = party_s))
     if (has_bars) {
-      p <- p + geom_linerange(aes(ymin = lo, ymax = hi), linewidth = 0.9, alpha = 0.45, na.rm = TRUE)
+      p <- p +
+        geom_linerange(aes(ymin = lo, ymax = hi), linewidth = 0.9, alpha = 0.45, na.rm = TRUE)
     }
     p <- p +
       geom_line(linewidth = 0.8, na.rm = TRUE) +
       geom_point(size = 1.8, na.rm = TRUE) +
       facet_wrap(~party_s, nrow = 1) +
-      scale_x_date(breaks = as.Date(paste0(c(1990, 2005, 2020), "-01-01")), date_labels = "%Y") +
+      scale_x_date(
+        breaks = as.Date(paste0(c(1990, 2005, 2020), "-01-01")), date_labels = "%Y"
+      ) +
       theme(panel.spacing = unit(0.4, "cm"))
   }
 
@@ -221,15 +256,21 @@ df_mps_raw <- map(1:28, \(gp) get_mps(institution = "NR", legis_period = gp, ech
 
 # year of birth from the MP's biography page (not part of the list endpoints)
 fn_get_birth_year <- function(id) {
+  url <- paste0("https://www.parlament.gv.at/person/", id)
+  # failed requests yield NA (checked after loading: no year of birth is missing)
   j <- tryCatch(
     ParlAT:::.parlat_parse_detail_json(
-      ParlAT:::.parlat_fetch_detail_json_text(paste0("https://www.parlament.gv.at/person/", id)),
+      ParlAT:::.parlat_fetch_detail_json_text(url),
       simplifyVector = FALSE
     )$data,
     error = \(e) NULL
   )
   txt <- j$content$biografie$kurzbiografie$gebtext %||% NA_character_
-  tibble(pad_intern = id, birth_text = txt, birth_year = as.integer(str_extract(txt, "\\d{4}")))
+  tibble(
+    pad_intern = id,
+    birth_text = txt,
+    birth_year = as.integer(str_extract(txt, "\\d{4}"))
+  )
 }
 
 # only MPs who sat in the National Council from GP XVII (1986) onwards
@@ -246,42 +287,62 @@ df_birth <- map(ids_since_1986, fn_get_birth_year, .progress = TRUE) |>
 source(fs::path(dir_post, "R", "old_transcripts.R"))
 
 # XIX. period only for checking the procedure against the structured data
-df_transcripts_old <- map(17:19, \(gp) get_transcripts(
-  legis_period = gp, meeting_type = "NRSITZ", echo = FALSE
-) |> mutate(gp = gp)) |>
+fn_get_transcripts <- function(gp) {
+  get_transcripts(legis_period = gp, meeting_type = "NRSITZ", echo = FALSE) |>
+    mutate(gp = gp)
+}
+
+df_transcripts_old <- map(17:19, fn_get_transcripts) |>
   list_rbind() |>
   mutate(meeting_nr = as.integer(str_extract(meeting_number, "^\\d+")))
 
 # download each PDF, keep only the extracted text (the PDFs total ~2.5 GB)
 dir_txt <- fs::path(tempdir(), "transcripts_old")
 fs::dir_create(dir_txt)
-walk(seq_len(nrow(df_transcripts_old)), \(i) {
-  f_txt <- fs::path(dir_txt, sprintf("%02d_%04d.txt", df_transcripts_old$gp[i], df_transcripts_old$meeting_nr[i]))
-  if (fs::file_exists(f_txt)) return()
+
+fn_pdf_to_text <- function(url, gp, meeting_nr) {
+  f_txt <- fs::path(dir_txt, sprintf("%02d_%04d.txt", gp, meeting_nr))
+  if (fs::file_exists(f_txt)) {
+    return(invisible(f_txt))
+  }
   f_pdf <- tempfile(fileext = ".pdf")
   Sys.sleep(0.5)
-  download.file(df_transcripts_old$meeting_transcript_pdf[i], f_pdf, quiet = TRUE, mode = "wb")
+  download.file(url, f_pdf, quiet = TRUE, mode = "wb")
   # raw mode (no -layout) reads the two columns one after the other
   system2("pdftotext", c("-enc", "UTF-8", shQuote(f_pdf), shQuote(f_txt)))
   unlink(f_pdf)
-}, .progress = TRUE)
+  invisible(f_txt)
+}
+
+df_transcripts_old |>
+  select(url = meeting_transcript_pdf, gp, meeting_nr) |>
+  pwalk(fn_pdf_to_text, .progress = TRUE)
 
 # Green MPs and their periods as Green MPs
 df_green_mps_old <- df_mps_raw |>
   unnest(mp_details, names_sep = ".") |>
-  filter(str_detect(mp_details.party, "Grün"), !str_detect(mp_details.parl_group, "ohne Klub")) |>
-  transmute(pad_intern, name, start = mp_details.mandate_date_start,
-            end = coalesce(mp_details.mandate_date_end, today())) |>
+  filter(
+    str_detect(mp_details.party, "Grün"),
+    !str_detect(mp_details.parl_group, "ohne Klub")
+  ) |>
+  transmute(
+    pad_intern, name,
+    start = mp_details.mandate_date_start,
+    end = coalesce(mp_details.mandate_date_end, date_data)
+  ) |>
   distinct()
 
 df_speeches_old <- fs::dir_ls(dir_txt, glob = "*.txt") |>
-  map(\(f) fn_parse_sitting(f) |> mutate(file = fs::path_file(f))) |>
-  list_rbind() |>
-  mutate(gp = as.integer(str_sub(file, 1, 2)),
-         meeting_nr = as.integer(str_extract(file, "(?<=_)\\d+"))) |>
+  set_names(fs::path_file) |>
+  map(fn_parse_sitting) |>
+  list_rbind(names_to = "file") |>
+  mutate(
+    gp = as.integer(str_sub(file, 1, 2)),
+    meeting_nr = as.integer(str_extract(file, "(?<=_)\\d+"))
+  ) |>
   left_join(select(df_transcripts_old, gp, meeting_nr, date), by = c("gp", "meeting_nr")) |>
   # Green speeches; OCR variants of "Grüne" within two characters
-  filter(map_int(str_to_lower(str_remove_all(party_raw, " ")), \(p) as.integer(adist(p, "grüne"))) <= 2) |>
+  filter(drop(adist(str_to_lower(str_remove_all(party_raw, " ")), "grüne")) <= 2) |>
   fn_match_greens(df_green_mps_old) |>
   mutate(duration = fn_plausible_duration(duration, words)) |>
   select(gp, meeting_nr, date, pad_intern, name_raw, start_min, duration, words)
@@ -292,9 +353,9 @@ write_rds(filter(df_speeches_old, gp %in% 17:18), fs::path(dir_data, "df_speeche
 # start time and duration of every speech in every plenary meeting of the
 # National Council; available from the XIX. period (1994) on.
 # get_plenary_meetings() lists meetings from the XX. period on ...
-df_meetings_20 <- map(20:28, \(gp) get_plenary_meetings(
-  institution = "NR", legis_period = gp, meeting_and_activities = "meetings"
-)) |>
+df_meetings_20 <- map(20:28, \(gp) {
+  get_plenary_meetings(institution = "NR", legis_period = gp, meeting_and_activities = "meetings")
+}) |>
   list_rbind() |>
   distinct(legis_period, meeting_number, .keep_all = TRUE) |>
   select(legis_period, meeting_number, date, meeting_url, meeting_title)
@@ -305,7 +366,10 @@ df_meetings_19 <- map(1:80, \(nr) {
   Sys.sleep(0.3)
   tryCatch(
     get_plenary_meeting_details(institution = "NR", legis_period = 19, meeting_number = nr) |>
-      transmute(legis_period = "19", meeting_number = as.character(nr), date, meeting_url, meeting_title),
+      transmute(
+        legis_period = "19", meeting_number = as.character(nr),
+        date, meeting_url, meeting_title
+      ),
     error = \(e) NULL
   )
 }) |>
@@ -335,13 +399,20 @@ write_rds(df_plenary_speakers, fs::path(dir_data, "df_plenary_speakers.rds"), co
 # check of the records against the structured data for the XIX. period (1994-1996):
 # Green MPs' speeches in both sources, matched by day, MP and start time (+/- 1 min)
 df_api_19 <- df_plenary_speakers |>
-  filter(legis_period_num == "19", !is.na(pad_intern), str_detect(speaker_name, "\\(G\\)\\s*$"),
-         !str_detect(speaker_name, "^(BM|BK|VK|StS)\\s")) |>
+  filter(
+    legis_period_num == "19", !is.na(pad_intern),
+    str_detect(speaker_name, "\\(G\\)\\s*$"),
+    !str_detect(speaker_name, "^(BM|BK|VK|StS)\\s")
+  ) |>
   left_join(select(df_plenary_meetings, legis_period, meeting_number, date),
             by = c("legis_period_num" = "legis_period", "meeting_number")) |>
-  transmute(date, pad_intern = as.integer(pad_intern),
-            start_api = as.numeric(str_extract(start_time, "^\\d+")) * 60 + as.numeric(str_extract(start_time, "\\d+$")),
-            minutes_api = as.numeric(str_extract(duration, "^\\d+")) + as.numeric(str_extract(duration, "\\d+$")) / 60)
+  transmute(
+    date,
+    pad_intern = as.integer(pad_intern),
+    start_api = 60 * fn_minutes(start_time), # "HH:MM" -> minutes after midnight
+    minutes_api = fn_minutes(duration)
+  )
+
 df_rec_19 <- filter(df_speeches_old, gp == 19, !is.na(duration), !is.na(start_min))
 df_matched_19 <- df_rec_19 |>
   inner_join(df_api_19, join_by(date, pad_intern), relationship = "many-to-many") |>
@@ -357,10 +428,15 @@ write_rds(
   ),
   fs::path(dir_data, "df_speeches_check_19.rds")
 )
+
 # items put forward by MPs (written questions, motions, resolution motions) with
 # the Parliament's keywords; keywords are available from the XX. period (1996) on
-df_items <- map(20:28, \(gp) get_items(institution = "NR", legis_period = gp, echo = FALSE) |>
-  mutate(gp = gp)) |>
+fn_get_items <- function(gp) {
+  get_items(institution = "NR", legis_period = gp, echo = FALSE) |>
+    mutate(gp = gp)
+}
+
+df_items <- map(20:28, fn_get_items) |>
   list_rbind() |>
   filter(item_type %in% c("J", "A", "UEA")) |>
   select(gp, date, item_type, item_number_type, item_url, subject, keywords, parl_group)
@@ -395,9 +471,8 @@ df_spells <- df_mps_raw |>
   rename_with(\(x) sub("^mp_details\\.", "", x)) |>
   transmute(
     pad_intern, name, gender, party, parl_group,
-    state = electoral_district_state,
     start = mandate_date_start,
-    end = coalesce(mandate_date_end, today()) # ongoing mandates are censored today
+    end = coalesce(mandate_date_end, date_data) # ongoing mandates end on the download date
   ) |>
   distinct(pad_intern, start, end, .keep_all = TRUE) |>
   mutate(party_s = case_when(
@@ -502,12 +577,12 @@ df_1986_summary <- df_1986 |>
     n = n(),
     n_female = sum(female),
     median_age = median(age_at_start),
-    share_under_40 = mean(age_at_start < 40),
+    n_under_40 = sum(age_at_start < 40),
     mean_years = mean(years_in_parliament),
     .by = party_s
   )
 
-fn_1986 <- \(party, var) df_1986_summary[[var]][df_1986_summary$party_s == party]
+fn_1986 <- \(party, var) fn_lookup(df_1986_summary, var, party_s == .env$party)
 ```
 
 When the National Council convened for the first time after the election of
@@ -562,8 +637,9 @@ ggplot(df_1986, aes(x = age_at_start, y = party_s)) +
 The Greens were the youngest group in the new chamber. Their median MP was
 `r fn_1986("Greens", "median_age")` years old, compared to
 `r fn_1986("FPÖ", "median_age")` for the FPÖ, `r fn_1986("ÖVP", "median_age")`
-for the ÖVP and `r fn_1986("SPÖ", "median_age")` for the SPÖ. Three of the eight
-Green MPs were younger than 40 - among them Peter Pilz, at 32 the group's
+for the ÖVP and `r fn_1986("SPÖ", "median_age")` for the SPÖ.
+`r xfun::n2w(fn_1986("Greens", "n_under_40"), cap = TRUE)` of the
+`r xfun::n2w(fn_1986("Greens", "n"))` Green MPs were younger than 40 - among them Peter Pilz, at 32 the group's
 youngest member. Yet the group also included two of the three oldest newcomers
 of the chamber: Freda Meissner-Blau, the party's leading candidate, and the
 actor Herbert Fux, both born in 1927.
@@ -605,7 +681,6 @@ df_party_gp <- df_mps_long |>
   summarise(
     n = n(),
     share_newcomer = mean(status == "newcomer"),
-    share_returnee = mean(status == "returnee"),
     mean_years = mean(years_in_parliament),
     median_years = median(years_in_parliament),
     share_female = mean(female),
@@ -613,6 +688,10 @@ df_party_gp <- df_mps_long |>
     .by = c(gp, gp_abbrev, gp_start, party_s)
   ) |>
   mutate(party_s = factor(party_s, levels = vec_parties))
+
+fn_value <- \(party, period, var) {
+  fn_lookup(df_party_gp, var, party_s == .env$party, gp == .env$period)
+}
 
 # axis labels: legislative period + year of its start
 vec_gp_labels <- df_gp |>
@@ -668,33 +747,67 @@ df_status |>
   )
 ```
 
+```{r}
+#| code-summary: "Key figures on renewal"
+# number of Green MPs with a given status on the first day of a period
+fn_status_n <- \(period, st) {
+  nrow(filter(df_mps_long, party_s == "Greens", gp == .env$period, status == .env$st))
+}
+
+# average share of newcomers over all periods, and without the party's first period
+df_newcomer_avg <- df_party_gp |>
+  arrange(gp) |>
+  summarise(
+    all = mean(share_newcomer),
+    excl_first = mean(share_newcomer[-1]),
+    .by = party_s
+  )
+
+fn_newcomer_avg <- \(party, var = "all") {
+  scales::percent(fn_lookup(df_newcomer_avg, var, party_s == .env$party), accuracy = 1)
+}
+
+range_newcomer_greens <- df_party_gp |>
+  filter(party_s == "Greens", gp %in% 22:25) |>
+  pull(share_newcomer) |>
+  range()
+```
+
 Two periods stand out immediately. In 1986, the Green group was - by
 definition - made up entirely of newcomers: none of the eight MPs had sat in the
-National Council before. And in 2019, after two years outside parliament, 23 of
-the 26 Green MPs were newcomers. Only Werner Kogler and Sigrid Maurer had been
+National Council before. And in 2019, after two years outside parliament,
+`r fn_status_n(27, "newcomer")` of the `r fn_value("Greens", 27, "n")` Green MPs
+were newcomers. Only Werner Kogler and Sigrid Maurer had been
 Green MPs before; Alma Zadić had entered parliament in 2017 on the list of Peter
 Pilz and ran for the Greens in 2019. Apart from the founding period of NEOS in
 2013, no other parliamentary group since 1986 was renewed as thoroughly. The
 closest case is the FPÖ in
-2006, when 76 % of its MPs were newcomers - the result of the split of the
+2006, when `r scales::percent(fn_value("FPÖ", 23, "share_newcomer"), accuracy = 1)` of
+its MPs were newcomers - the result of the split of the
 BZÖ in 2005, which took a large part of the party's experienced MPs with it.
 
 Between these two breaks, the picture is far less spectacular. In 1996, after an
 early election only 14 months into the period, all nine Green MPs had already
-been in office before. Between 2002 and 2013, newcomers made up between 18 % and
-30 % of the group - a range in which the other parties moved as well. And the
-current group, elected in 2024, does not include a single newcomer: 13 of its
-16 MPs were re-elected, the other three - Werner Kogler, Leonore Gewessler and
+been in office before. Between 2002 and 2013, newcomers made up between
+`r scales::percent(range_newcomer_greens[1], accuracy = 1)` and
+`r scales::percent(range_newcomer_greens[2], accuracy = 1)` of the group - a range in
+which the other parties moved as well. And the current group, elected in 2024,
+does not include a single newcomer: `r fn_status_n(28, "remainer")` of its
+`r fn_value("Greens", 28, "n")` MPs were re-elected, the other
+`r xfun::n2w(fn_status_n(28, "returnee"))` - Werner Kogler, Leonore Gewessler and
 Alma Zadić - are returnees who had given up their seats when they joined the
 government in 2020.
 
 How exceptional are the Greens then? Averaged over all periods since 1986,
-41 % of Green MPs were newcomers, compared to 24 % for the SPÖ, 25 % for the
-ÖVP and 38 % for the FPÖ. However, this average is inflated by the founding
-period, in which every MP is necessarily new.^[The same applies to NEOS, who
-entered parliament in 2013. Excluding the first period of both parties, the
-share of newcomers is 35 % for the Greens and 39 % for NEOS.] Leaving 1986 out,
-the Greens' share drops to 35 % - on par with the FPÖ and clearly above the two
+`r fn_newcomer_avg("Greens")` of Green MPs were newcomers, compared to
+`r fn_newcomer_avg("SPÖ")` for the SPÖ, `r fn_newcomer_avg("ÖVP")` for the
+ÖVP and `r fn_newcomer_avg("FPÖ")` for the FPÖ. However, this average is inflated by
+the founding period, in which every MP is necessarily new.^[The same applies to
+NEOS, who entered parliament in 2013. Excluding the first period of both parties,
+the share of newcomers is `r fn_newcomer_avg("Greens", "excl_first")` for the
+Greens and `r fn_newcomer_avg("NEOS", "excl_first")` for NEOS.] Leaving 1986 out,
+the Greens' share drops to `r fn_newcomer_avg("Greens", "excl_first")` - on par
+with the FPÖ and clearly above the two
 traditional big parties, but not an outlier. The Greens renew themselves more
 than SPÖ and ÖVP, but what sets them apart are the two moments when they had to
 start (almost) from scratch.
@@ -710,7 +823,7 @@ of Green MPs with those of each of the other parties.
 df_exp <- df_party_gp |>
   # explicit NA rows break the line where a party was not in parliament (Greens 2017-2019)
   complete(nesting(gp, gp_start), party_s) |>
-  filter(!(party_s == "NEOS" & gp < 25)) |>
+  fn_drop_neos_early() |>
   select(gp, gp_start, party_s, mean_years)
 
 df_exp_greens <- filter(df_exp, party_s == "Greens")
@@ -726,9 +839,11 @@ df_exp_greens_panels <- df_exp_greens |>
 
 ggplot(mapping = aes(x = gp_start, y = mean_years)) +
   geom_line(data = df_exp_other, aes(color = "party in panel"), linewidth = 0.7) +
-  geom_point(data = filter(df_exp_other, !is.na(mean_years)), aes(color = "party in panel"), size = 1.5) +
+  geom_point(data = filter(df_exp_other, !is.na(mean_years)),
+             aes(color = "party in panel"), size = 1.5) +
   geom_line(data = df_exp_greens_panels, aes(color = "Greens"), linewidth = 1) +
-  geom_point(data = filter(df_exp_greens_panels, !is.na(mean_years)), aes(color = "Greens"), size = 1.8) +
+  geom_point(data = filter(df_exp_greens_panels, !is.na(mean_years)),
+             aes(color = "Greens"), size = 1.8) +
   facet_wrap(~panel, nrow = 2) +
   scale_color_manual(values = c(Greens = col_greens, `party in panel` = "grey35"),
                      breaks = c("Greens", "party in panel")) +
@@ -747,13 +862,17 @@ ggplot(mapping = aes(x = gp_start, y = mean_years)) +
 ```
 
 Starting from zero in 1986, it took the Greens about two decades to catch up
-with the established parties. By 2006, the average Green MP had six years of
+with the established parties. By 2006, the average Green MP had
+`r scales::number(fn_value("Greens", 23, "mean_years"), accuracy = 0.1)` years of
 experience in the National Council, roughly as much as the MPs of the SPÖ and
-the ÖVP; in 2013, with 6.6 years, the Greens were on par with them.
+the ÖVP; in 2013, with
+`r scales::number(fn_value("Greens", 25, "mean_years"), accuracy = 0.1)` years, the
+Greens were on par with them.
 The exit from parliament in 2017 wiped out this accumulated experience in one
 go: in 2019, the average Green MP had less than a year of prior experience. Yet
 the recovery was much faster than the first time. Since the 2019 group was
-largely re-elected in 2024, the Greens' MPs now bring along 5.6 years on average
+largely re-elected in 2024, the Greens' MPs now bring along
+`r scales::number(fn_value("Greens", 28, "mean_years"), accuracy = 0.1)` years on average
 - more than those of the SPÖ.
 
 ```{r}
@@ -803,7 +922,9 @@ df_exp_dist_summary <- df_exp_dist |>
     .by = c(gp, party_s)
   )
 
-fn_dist <- \(party, period, var) df_exp_dist_summary[[var]][df_exp_dist_summary$party_s == party & df_exp_dist_summary$gp == period]
+fn_dist <- \(party, period, var) {
+  fn_lookup(df_exp_dist_summary, var, party_s == .env$party, gp == .env$period)
+}
 
 max_greens <- max(df_exp_dist_summary$max[df_exp_dist_summary$party_s == "Greens"])
 max_big <- max(df_exp_dist_summary$max[df_exp_dist_summary$party_s %in% c("SPÖ", "ÖVP")])
@@ -843,7 +964,7 @@ df_exp_iqr <- df_exp_dist_summary |>
   left_join(distinct(df_gp, gp, gp_start), by = "gp") |>
   # explicit NA rows break the Greens' line 2017-2019
   complete(nesting(gp, gp_start), party_s) |>
-  filter(!(party_s == "NEOS" & gp < 25)) |>
+  fn_drop_neos_early() |>
   mutate(is_greens = party_s == "Greens")
 
 df_exp_iqr_labels <- df_exp_iqr |>
@@ -939,7 +1060,6 @@ df_green_careers <- df_green_spells |>
     years_green = sum(as.numeric(end - start + 1)[is_green]) / 365.25,
     first_entry = min(start),
     last_exit = max(end),
-    active = max(end) >= today(),
     .by = pad_intern
   ) |>
   arrange(first_entry, name) |>
@@ -987,7 +1107,7 @@ ggplot(df_plot_careers) +
       "Each line is one of the", n_greens_total, "persons who sat in the National Council for the Greens,",
       "ordered by first entry.\nNamed: MPs with more than 10 years as Green MPs (years in brackets)."
     ),
-    caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
+    caption = txt_caption_data
   ) +
   theme(panel.grid.major.y = element_blank(),
         panel.grid.major.x = element_line(color = "grey92"),
@@ -1003,6 +1123,18 @@ n_long <- nrow(df_long_careers)
 n_long_ended_2017 <- sum(df_long_careers$last_exit == date_exit_2017)
 n_ended_2017 <- sum(df_green_careers$last_exit == date_exit_2017)
 median_years_green <- median(df_green_careers$years_green)
+
+df_longest_green <- slice_max(df_green_careers, years_green)
+
+# MPs of the cohorts of 1994 and 1999 who stayed particularly long
+vec_long_1994_1999 <- c(
+  "Alexander Van der Bellen", "Gabriela Moser", "Karl Öllinger", "Werner Kogler",
+  "Eva Glawischnig-Piesczek", "Dieter Brosz", "Wolfgang Pirklhuber"
+)
+min_years_1994_1999 <- df_green_careers |>
+  filter(name %in% vec_long_1994_1999) |>
+  pull(years_green) |>
+  min()
 ```
 
 The graph reveals the rhythm of the Green group. New MPs did not trickle in
@@ -1011,8 +1143,9 @@ continuously, but arrived in waves with each election - in 1986, 1990, 1994,
 The cohort of 1994 brought Alexander Van der Bellen, Gabriela Moser and Karl
 Öllinger to parliament, the cohort of 1999 Werner Kogler, Eva
 Glawischnig-Piesczek, Dieter Brosz and Wolfgang Pirklhuber - all of them stayed
-for more than 17 years. The longest Green career, though, is that of Peter Pilz:
-23 years as a Green MP, with a break between 1991 and 1999.
+for more than `r floor(min_years_1994_1999)` years. The longest Green career, though,
+is that of `r df_longest_green$name`: `r round(df_longest_green$years_green)` years as
+a Green MP, with a break between 1991 and 1999.
 
 Overall, `r n_long` of the `r n_greens_total` Green MPs sat in parliament for
 more than ten years; the median Green MP stayed
@@ -1035,24 +1168,41 @@ df_completed <- df_blocks |>
   summarise(years = sum(as.numeric(block_end - block_start + 1)) / 365.25,
             last_exit = max(block_end), .by = pad_intern) |>
   left_join(df_first_party, by = "pad_intern") |>
-  filter(entry >= as.Date("1986-12-17"), last_exit < today() - 1,
-         party_first %in% vec_parties)
+  filter(
+    entry >= df_gp$gp_start[df_gp$gp == 17],
+    last_exit < date_data, # careers still going on are excluded
+    party_first %in% vec_parties
+  )
 
 df_completed_summary <- df_completed |>
   summarise(n = n(), median_years = median(years), share_over_10 = mean(years > 10),
             .by = party_first) |>
   arrange(desc(median_years))
 
+fn_completed <- \(party) {
+  scales::number(fn_lookup(df_completed_summary, "median_years", party_first == .env$party),
+                 accuracy = 0.1)
+}
+
 df_completed_summary |>
-  mutate(median_years = round(median_years, 1),
-         share_over_10 = scales::percent(share_over_10, accuracy = 1))
+  transmute(
+    Party = party_first,
+    `MPs` = n,
+    `Median years` = round(median_years, 1),
+    `More than 10 years` = scales::percent(share_over_10, accuracy = 1)
+  ) |>
+  knitr::kable(caption = paste(
+    "Length of completed careers in the National Council, MPs who entered since 1986,",
+    "by party of their first mandate."
+  ))
 ```
 
 Do Green MPs stay shorter or longer than those of other parties? Looking at all
 MPs who entered the National Council since 1986 and have since left it, the
-answer is: neither. The median Green MP stayed five years, exactly as long as
-the median MP of the ÖVP. SPÖ MPs stayed somewhat longer (6.9 years), FPÖ and
-NEOS MPs somewhat shorter (4 and 3.9 years).^[The comparison only covers MPs
+answer is: neither. The median Green MP stayed `r fn_completed("Greens")` years,
+exactly as long as the median MP of the ÖVP (`r fn_completed("ÖVP")`). SPÖ MPs
+stayed somewhat longer (`r fn_completed("SPÖ")` years), FPÖ and NEOS MPs somewhat
+shorter (`r fn_completed("FPÖ")` and `r fn_completed("NEOS")` years).^[The comparison only covers MPs
 whose career has ended, and assigns them to the party for which they first
 entered parliament. For the Greens, the figure is pulled down by the exit in
 2017, which cut short a considerable number of careers.] Without the forced
@@ -1081,8 +1231,6 @@ therefore refer to the period since 1994.
 # structured data: start time and duration of all plenary speeches since 1994
 df_plenary_meetings <- read_rds(fs::path(dir_data, "df_plenary_meetings.rds"))
 df_plenary_speakers <- read_rds(fs::path(dir_data, "df_plenary_speakers.rds"))
-
-fn_minutes <- \(x) as.numeric(str_extract(x, "^\\d+")) + as.numeric(str_extract(x, "\\d+$")) / 60
 
 df_speech_time <- df_plenary_speakers |>
   filter(!is.na(pad_intern)) |>
@@ -1124,7 +1272,6 @@ df_green_speeches <- bind_rows(
 df_check <- read_rds(fs::path(dir_data, "df_speeches_check_19.rds"))
 n_check_records <- df_check$n_records
 n_check_api <- df_check$n_api
-share_check_1min <- df_check$share_within_1min
 
 # speeches and years as Green MP per person
 df_speakers <- df_spells |>
@@ -1138,7 +1285,10 @@ df_speakers <- df_spells |>
     per_year = speeches / years
   )
 
-fn_speaker <- \(rank_by, n = 1) slice_max(df_speakers |> filter(years >= 2), .data[[rank_by]], n = n)
+# top speakers; only MPs with at least two years as Green MP
+fn_speaker <- \(rank_by, n = 1) {
+  slice_max(filter(df_speakers, years >= 2), .data[[rank_by]], n = n)
+}
 ```
 
 Parliamentary careers can also be measured by what MPs do in parliament. The
@@ -1184,7 +1334,7 @@ ggplot(df_speakers, aes(x = years, y = speeches)) +
       "Speeches as member of government are not counted. 1986-1994: from the scanned records.",
       sep = "\n"
     ),
-    caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
+    caption = txt_caption_data
   ) +
   theme(panel.grid.major.x = element_line(color = "grey92"))
 ```
@@ -1246,7 +1396,7 @@ ggplot(df_green_long, aes(x = minutes, y = label, fill = role)) +
   labs(
     title = "The longest speeches by Greens in the plenary since 1994",
     subtitle = "Plenary speeches of the National Council since 1994 (XIX. legislative period). Text in bars: debate.",
-    caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
+    caption = txt_caption_data
   ) +
   theme(panel.grid.major.y = element_blank(), panel.grid.major.x = element_line(color = "grey92"))
 
@@ -1286,18 +1436,22 @@ df_speech_length <- df_mp_speech_time |>
             .by = c(gp_start, party_s))
 
 fn_plot_party_metric(
-  df_speech_length, "facets", "Length of MPs' speeches per party",
-  paste(
-    "Plenary speeches of MPs, without factual corrections. Dots: median; vertical bars: interquartile range.",
-    "Since the XIX. legislative period (1994).",
-    sep = "\n"
+  df_speech_length,
+  title = "Length of MPs' speeches per party",
+  subtitle = paste(
+    "Plenary speeches of MPs, without factual corrections.",
+    "Dots: median; vertical bars: interquartile range.",
+    "\nSince the XIX. legislative period (1994)."
   ),
-  \(x) paste(x, "min"),
-  caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
+  y_labels = \(x) paste(x, "min"),
+  variant = "facets",
+  caption = txt_caption_data
 )
 
-fn_length <- \(party, period) round(df_speech_length$value[df_speech_length$party_s == party &
-                                                             df_speech_length$gp_start == df_gp$gp_start[df_gp$gp == period]], 1)
+fn_length <- \(party, period) {
+  start <- df_gp$gp_start[df_gp$gp == period]
+  round(fn_lookup(df_speech_length, "value", party_s == .env$party, gp_start == .env$start), 1)
+}
 ```
 
 Speeches in the National Council have become considerably shorter. In
@@ -1335,7 +1489,7 @@ df_seat_share <- df_mps_long |>
 df_shares <- bind_rows(df_time_share, df_seat_share) |>
   mutate(party_s = factor(party_s, levels = vec_parties)) |>
   complete(nesting(gp, gp_start), party_s, measure) |>
-  filter(!(party_s == "NEOS" & gp < 25))
+  fn_drop_neos_early()
 
 ggplot(df_shares, aes(x = gp_start, y = value, linetype = measure)) +
   geom_line(aes(color = if_else(measure == "share of seats", "seats", as.character(party_s))),
@@ -1354,7 +1508,7 @@ ggplot(df_shares, aes(x = gp_start, y = value, linetype = measure)) +
       "Dashed: share of seats on the first day of the period. Since the XIX. legislative period (1994).",
       sep = "\n"
     ),
-    caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
+    caption = txt_caption_data
   ) +
   theme(panel.grid.major.x = element_line(color = "grey95"), panel.spacing = unit(0.4, "cm"),
         legend.key.width = unit(1.2, "cm"))
@@ -1364,8 +1518,14 @@ df_time_ratio <- df_shares |>
   pivot_wider(names_from = measure, values_from = value) |>
   mutate(ratio = `share of speaking time` / `share of seats`)
 
-fn_ratio <- \(party, period) round(df_time_ratio$ratio[df_time_ratio$party_s == party & df_time_ratio$gp == period], 1)
-range_ratio_big <- df_time_ratio |> filter(party_s %in% c("SPÖ", "ÖVP")) |> pull(ratio) |> range() |> round(1)
+fn_ratio <- \(party, period) {
+  round(fn_lookup(df_time_ratio, "ratio", party_s == .env$party, gp == .env$period), 1)
+}
+range_ratio_big <- df_time_ratio |>
+  filter(party_s %in% c("SPÖ", "ÖVP")) |>
+  pull(ratio) |>
+  range() |>
+  round(1)
 ```
 
 Small groups get more than their share of the floor. Speaking time in the
@@ -1429,10 +1589,12 @@ df_break <- bind_rows(df_greens_25, df_greens_27) |>
       xxv == "Greens" ~ "left parliament",
       .default = "newcomer"
     ),
-    across(c(xxv, xxvi, xxvii), \(x) factor(x, levels = c("Greens", "Liste Pilz", "not in parliament")))
+    across(
+      c(xxv, xxvi, xxvii),
+      \(x) factor(x, levels = c("Greens", "Liste Pilz", "not in parliament"))
+    )
   )
 
-df_break |> count(xxv, xxvi, xxvii, path)
 ```
 
 ```{r}
@@ -1472,7 +1634,7 @@ df_break |>
       "XXVII. period, and where they were in between.",
       sep = "\n"
     ),
-    caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
+    caption = txt_caption_data
   ) +
   theme(panel.grid = element_blank(), axis.text.x = element_text(face = "bold"))
 ```
@@ -1510,13 +1672,14 @@ from 2017 to 2019; when the list (by then renamed JETZT) failed to re-enter
 parliament in 2019, their parliamentary careers ended as well. The only route
 running the other way is Alma Zadić's, who entered parliament in 2017 with the
 Liste Pilz and returned in 2019 as a Green MP. Everybody else in the Green
-group of 2019 - 23 of 26 MPs - had never sat in the National Council before.
+group of 2019 - `r sum(df_exp_start_27$status == "newcomer")` of
+`r nrow(df_exp_start_27)` MPs - had never sat in the National Council before.
 
 In terms of experience, the break was even more drastic than the turnover in
 heads suggests. On the last day before the exit, the `r n_end_25` Green MPs
 together had `r round(years_end_25)` years of experience in the National
 Council, `r scales::number(years_end_25 / n_end_25, accuracy = 0.1)` years per
-MP. The 26 MPs of 2019 brought along `r round(years_start_27)` years in total -
+MP. The `r nrow(df_exp_start_27)` MPs of 2019 brought along `r round(years_start_27)` years in total -
 and `r scales::percent(share_kogler_27, accuracy = 1)` of these were accounted
 for by Werner Kogler alone.
 
@@ -1534,7 +1697,7 @@ each legislative period.
 #| fig-width: 9
 df_profile <- df_party_gp |>
   complete(nesting(gp, gp_start), party_s) |>
-  filter(!(party_s == "NEOS" & gp < 25)) |>
+  fn_drop_neos_early() |>
   select(gp, gp_start, party_s, share_female, median_age) |>
   pivot_longer(c(share_female, median_age), names_to = "metric") |>
   mutate(metric = factor(metric, levels = c("share_female", "median_age"),
@@ -1556,14 +1719,17 @@ df_parity <- distinct(df_profile_other, panel) |>
 ggplot(mapping = aes(x = gp_start, y = value)) +
   geom_hline(data = df_parity, aes(yintercept = value), linetype = "dashed", color = "grey70") +
   geom_line(data = df_profile_other, aes(color = "party in panel"), linewidth = 0.7) +
-  geom_point(data = filter(df_profile_other, !is.na(value)), aes(color = "party in panel"), size = 1.4) +
+  geom_point(data = filter(df_profile_other, !is.na(value)),
+             aes(color = "party in panel"), size = 1.4) +
   geom_line(data = df_profile_greens, aes(color = "Greens"), linewidth = 1) +
   geom_point(data = filter(df_profile_greens, !is.na(value)), aes(color = "Greens"), size = 1.7) +
   facet_grid(metric ~ panel, scales = "free_y", switch = "y") +
   scale_color_manual(values = c(Greens = col_greens, `party in panel` = "grey35"),
                      breaks = c("Greens", "party in panel")) +
   scale_x_date(breaks = as.Date(paste0(c(1990, 2005, 2020), "-01-01")), date_labels = "%Y") +
-  scale_y_continuous(labels = \(x) if_else(x <= 1, scales::percent(x, accuracy = 1), paste(x, "yrs"))) +
+  scale_y_continuous(
+    labels = \(x) if_else(x <= 1, scales::percent(x, accuracy = 1), paste(x, "yrs"))
+  ) +
   labs(
     title = "Half of the Green MPs are women since 1990 - and the group is the youngest again since 2019",
     subtitle = paste(
@@ -1607,16 +1773,16 @@ txt_female_subtitle <- "Share of women among the MPs on the first day of each le
 #| warning: false
 #| fig-height: 6
 #| fig-width: 9
-fn_plot_party_metric(df_age_iqr, "one_panel", "Median age of MPs per party",
-                     txt_age_subtitle, \(x) paste(x, "yrs"))
+fn_plot_party_metric(df_age_iqr, "Median age of MPs per party", txt_age_subtitle,
+                     y_labels = \(x) paste(x, "yrs"), variant = "one_panel")
 ```
 
 ```{r}
 #| code-summary: "Graph: median age per party (one panel per party)"
 #| fig-height: 4.5
 #| fig-width: 9
-fn_plot_party_metric(df_age_iqr, "facets", "Median age of MPs per party",
-                     txt_age_subtitle, \(x) paste(x, "yrs"))
+fn_plot_party_metric(df_age_iqr, "Median age of MPs per party", txt_age_subtitle,
+                     y_labels = \(x) paste(x, "yrs"), variant = "facets")
 ```
 
 ```{r}
@@ -1624,22 +1790,20 @@ fn_plot_party_metric(df_age_iqr, "facets", "Median age of MPs per party",
 #| warning: false
 #| fig-height: 6
 #| fig-width: 9
-fn_plot_party_metric(df_female, "one_panel", "Share of women among MPs per party",
-                     txt_female_subtitle, scales::label_percent())
+fn_plot_party_metric(df_female, "Share of women among MPs per party", txt_female_subtitle,
+                     y_labels = scales::label_percent(), variant = "one_panel")
 ```
 
 ```{r}
 #| code-summary: "Graph: share of women per party (one panel per party)"
 #| fig-height: 4.5
 #| fig-width: 9
-fn_plot_party_metric(df_female, "facets", "Share of women among MPs per party",
-                     txt_female_subtitle, scales::label_percent())
+fn_plot_party_metric(df_female, "Share of women among MPs per party", txt_female_subtitle,
+                     y_labels = scales::label_percent(), variant = "facets")
 ```
 
 ```{r}
 #| code-summary: "Key figures on women and age"
-fn_value <- \(party, period, var) df_party_gp[[var]][df_party_gp$party_s == party & df_party_gp$gp == period]
-
 min_female_greens_since_18 <- df_party_gp |>
   filter(party_s == "Greens", gp >= 18) |>
   pull(share_female) |>
@@ -1652,8 +1816,9 @@ df_youngest <- df_party_gp |>
   filter(party_s == "Greens")
 ```
 
-The gender gap of 1986 was closed in one go. After the election of 1990, five
-of the ten Green MPs were women, and since then the share of women in the Green
+The gender gap of 1986 was closed in one go. After the election of 1990,
+`r xfun::n2w(round(fn_value("Greens", 18, "share_female") * fn_value("Greens", 18, "n")))`
+of the `r xfun::n2w(fn_value("Greens", 18, "n"))` Green MPs were women, and since then the share of women in the Green
 group has never fallen below
 `r scales::percent(min_female_greens_since_18, accuracy = 1)`. In
 `r sum(df_party_gp$share_female[df_party_gp$party_s == "Greens"] > 0.5)` periods,
@@ -1703,24 +1868,60 @@ df_items <- read_rds(fs::path(dir_data, "df_items.rds")) |>
   )
 
 # keywords grouped into themes; generic keywords (e.g. "Bundesregierung III.
-# Sonstiges", "Öffentlicher Dienst") are not assigned to a theme
-vec_themes <- c(
-  "Environment & energy" = "Umweltschutz|Atomenergie|Energiewirtschaft|Elektrizität|Abfallwirtschaft|Wasserwirtschaft|Wasserrecht|Wasserbauten|Bergbau|Bundesforste|Raumordnung",
-  "Transport" = "^Verkehr|Straßen- und Brückenbau",
-  "Agriculture, food & animals" = "Land- und Forstwirtschaft|Lebensmittel|Tierschutz|Jagd und Fischerei",
-  "Social affairs & labour" = "Sozialversicherung|Sozialpolitik|Arbeitsmarkt|Arbeitsrecht|Löhne|Pensionssystem|Wohnungswesen|Pflege|Familienpolitik|Familienlastenausgleich|Opferfürsorge|Arbeitsinspektion|Betriebsräte|Arbeiterkammern",
+# Sonstiges", "Öffentlicher Dienst") are not assigned to a theme. The entries are
+# regular expressions. A keyword is assigned to the first theme it matches
+# (currently, no keyword matches more than one theme).
+list_themes <- list(
+  "Environment & energy" = c(
+    "Umweltschutz", "Atomenergie", "Energiewirtschaft", "Elektrizität", "Abfallwirtschaft",
+    "Wasserwirtschaft", "Wasserrecht", "Wasserbauten", "Bergbau", "Bundesforste", "Raumordnung"
+  ),
+  "Transport" = c("^Verkehr", "Straßen- und Brückenbau"),
+  "Agriculture, food & animals" = c(
+    "Land- und Forstwirtschaft", "Lebensmittel", "Tierschutz", "Jagd und Fischerei"
+  ),
+  "Social affairs & labour" = c(
+    "Sozialversicherung", "Sozialpolitik", "Arbeitsmarkt", "Arbeitsrecht", "Löhne",
+    "Pensionssystem", "Wohnungswesen", "Pflege", "Familienpolitik", "Familienlastenausgleich",
+    "Opferfürsorge", "Arbeitsinspektion", "Betriebsräte", "Arbeiterkammern"
+  ),
   "People with disabilities" = "Menschen mit Behinderung",
   "Women & equality" = "Frauen und Gleichbehandlung",
-  "Migration & human rights" = "Ausländische Staatsangehörige|Flüchtlinge|Menschenrechte|Staatsbürger|Volksgruppen|Pässe und Ausweise",
-  "Democracy & control" = "Rechnungshof|Politische Parteien|Unvereinbarkeit|Wahlen|Volksanwaltschaft|Volksbegehren|Volksabstimmung|Volksbefragung|Bürgerinitiativen|Misstrauensanträge|Bundesverfassung|Verfassungs- und Verwaltungsgerichtsbarkeit|Bundesvermögen|Öffentliche Unternehmen|Verstaatlichte Betriebe",
-  "Security & justice" = "Sicherheitswesen|Strafrecht|Rechtspflege|Vereins- und Versammlungsrecht|Zivilrecht|Rechtsanwälte",
-  "Defence & neutrality" = "Landesverteidigung|Neutralität|Zivildienst|Zivilschutz",
-  "Europe & international" = "Europäische Integration|Außenpolitik|Entwicklungszusammenarbeit|Vereinte Nationen|Völkerrecht|Europarat",
-  "Health" = "^Gesundheit|Apotheken|Medikamentenversuche|Tabak",
-  "Education, science & culture" = "Bildungswesen|Wissenschaft und Forschung|Kunst und Kultur|Museen|Theater|Film|Bibliotheken|Archive|Elementarpädagogik|Jugend",
-  "Economy & finance" = "Steuern|Bundeshaushalt I\\.|Gewerbe|Handel|Kreditwesen|Wirtschaftspolitik|Preise|Fremdenverkehr|Finanzausgleich|Währung|Zollwesen|Vertragsversicherungen|Glücksspiel",
-  "Media & digital" = "Presse|Rundfunk|Post- und Fernmeldewesen|Telekommunikation|Internet|Datenverarbeitung|Information und Informationsverarbeitung"
+  "Migration & human rights" = c(
+    "Ausländische Staatsangehörige", "Flüchtlinge", "Menschenrechte", "Staatsbürger",
+    "Volksgruppen", "Pässe und Ausweise"
+  ),
+  "Democracy & control" = c(
+    "Rechnungshof", "Politische Parteien", "Unvereinbarkeit", "Wahlen", "Volksanwaltschaft",
+    "Volksbegehren", "Volksabstimmung", "Volksbefragung", "Bürgerinitiativen",
+    "Misstrauensanträge", "Bundesverfassung", "Verfassungs- und Verwaltungsgerichtsbarkeit",
+    "Bundesvermögen", "Öffentliche Unternehmen", "Verstaatlichte Betriebe"
+  ),
+  "Security & justice" = c(
+    "Sicherheitswesen", "Strafrecht", "Rechtspflege", "Vereins- und Versammlungsrecht",
+    "Zivilrecht", "Rechtsanwälte"
+  ),
+  "Defence & neutrality" = c("Landesverteidigung", "Neutralität", "Zivildienst", "Zivilschutz"),
+  "Europe & international" = c(
+    "Europäische Integration", "Außenpolitik", "Entwicklungszusammenarbeit",
+    "Vereinte Nationen", "Völkerrecht", "Europarat"
+  ),
+  "Health" = c("^Gesundheit", "Apotheken", "Medikamentenversuche", "Tabak"),
+  "Education, science & culture" = c(
+    "Bildungswesen", "Wissenschaft und Forschung", "Kunst und Kultur", "Museen", "Theater",
+    "Film", "Bibliotheken", "Archive", "Elementarpädagogik", "Jugend"
+  ),
+  "Economy & finance" = c(
+    "Steuern", "Bundeshaushalt I\\.", "Gewerbe", "Handel", "Kreditwesen", "Wirtschaftspolitik",
+    "Preise", "Fremdenverkehr", "Finanzausgleich", "Währung", "Zollwesen",
+    "Vertragsversicherungen", "Glücksspiel"
+  ),
+  "Media & digital" = c(
+    "Presse", "Rundfunk", "Post- und Fernmeldewesen", "Telekommunikation", "Internet",
+    "Datenverarbeitung", "Information und Informationsverarbeitung"
+  )
 )
+vec_themes <- map_chr(list_themes, \(x) str_flatten(x, "|"))
 
 df_item_kw <- df_items |>
   select(item_id, gp, greens, keywords) |>
@@ -1730,7 +1931,7 @@ df_item_kw <- df_items |>
 df_kw_theme <- tibble(keywords = unique(df_item_kw$keywords)) |>
   mutate(theme = map_chr(keywords, \(k) {
     hit <- names(vec_themes)[str_detect(k, vec_themes)]
-    if (length(hit)) hit[1] else NA_character_
+    if (length(hit) > 0) hit[1] else NA_character_
   }))
 
 # share of items touching a theme, per period: Greens vs. all other groups
@@ -1746,8 +1947,8 @@ df_theme_share <- df_item_kw |>
   left_join(select(df_gp, gp, gp_start), by = "gp")
 
 fn_theme <- \(theme_name, period, is_greens = TRUE) {
-  df_theme_share$share[df_theme_share$theme == theme_name & df_theme_share$gp == period &
-                         df_theme_share$greens == is_greens]
+  fn_lookup(df_theme_share, "share",
+            theme == theme_name, gp == .env$period, greens == is_greens)
 }
 ```
 
@@ -1780,11 +1981,11 @@ ggplot(df_green_items, aes(x = period, y = n, fill = kind)) +
   labs(
     title = "In government, the Greens hardly asked any questions",
     subtitle = paste(
-      "Written questions and motions (incl. resolution motions) put forward by Green MPs per legislative period.",
-      "The Greens were in government from January 2020 to March 2025 (XXVII. period).",
-      sep = "\n"
+      "Written questions and motions (incl. resolution motions) put forward by Green MPs",
+      "per legislative period.",
+      "\nThe Greens were in government from January 2020 to March 2025 (XXVII. period)."
     ),
-    caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
+    caption = txt_caption_data
   ) +
   theme(panel.grid.major.x = element_blank())
 ```
@@ -1820,11 +2021,11 @@ ggplot(df_theme_plot, aes(x = gp_start, y = share, color = who)) +
   labs(
     title = "From niche topics to a broad profile",
     subtitle = paste(
-      "Share of written questions and motions touching a theme (based on the Parliament's keywords), per legislative period.",
-      "An item can touch several themes. Themes ordered by how distinctive they are for the Greens.",
-      sep = "\n"
+      "Share of written questions and motions touching a theme (based on the Parliament's",
+      "keywords), per legislative period.\nAn item can touch several themes.",
+      "Themes ordered by how distinctive they are for the Greens."
     ),
-    caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
+    caption = txt_caption_data
   ) +
   theme(panel.grid.major.x = element_line(color = "grey95"), panel.spacing = unit(0.4, "cm"),
         strip.text = element_text(size = rel(0.8)))
@@ -1847,7 +2048,9 @@ df_typical_kw <- df_item_kw |>
   left_join(count(df_items, gp, greens, name = "n_items"), by = c("gp", "greens")) |>
   mutate(share = n / n_items) |>
   select(gp, greens, keywords, share) |>
-  pivot_wider(names_from = greens, values_from = share, values_fill = 0, names_prefix = "greens_") |>
+  pivot_wider(
+    names_from = greens, values_from = share, values_fill = 0, names_prefix = "greens_"
+  ) |>
   filter(greens_TRUE >= 0.01) |>
   mutate(ratio = greens_TRUE / pmax(greens_FALSE, 0.001)) |>
   slice_max(ratio, n = 5, by = gp, with_ties = FALSE) |>
@@ -1867,15 +2070,23 @@ df_typical_kw |>
 ```{r}
 #| code-summary: "Key figures on the Greens' agenda"
 df_green_questions <- df_items |> filter(greens, item_type == "J") |> count(gp)
-n_questions_opposition <- range(df_green_questions$n[df_green_questions$gp != 27])
-n_questions_government <- df_green_questions$n[df_green_questions$gp == 27]
-n_motions_alone_27 <- df_items |>
-  filter(greens, gp == 27, item_type != "J", !with_others) |>
+n_questions_opposition <- range(df_green_questions$n[df_green_questions$gp != gp_government])
+n_questions_government <- fn_lookup(df_green_questions, "n", gp == gp_government)
+n_motions_alone_government <- df_items |>
+  filter(greens, gp == gp_government, item_type != "J", !with_others) |>
   nrow()
 
 df_theme_avg <- df_theme_share |>
   summarise(share = mean(share), .by = c(theme, greens))
-fn_theme_avg <- \(theme_name, is_greens) df_theme_avg$share[df_theme_avg$theme == theme_name & df_theme_avg$greens == is_greens]
+
+fn_theme_avg <- \(theme_name, is_greens) {
+  fn_lookup(df_theme_avg, "share", theme == theme_name, greens == is_greens)
+}
+
+max_share_disability <- df_theme_share |>
+  filter(greens, theme == "People with disabilities") |>
+  pull(share) |>
+  max()
 ```
 
 The first graph shows how much the Greens' parliamentary work depends on their
@@ -1884,7 +2095,7 @@ role. In opposition, Green MPs asked between
 `r scales::number(n_questions_opposition[2], big.mark = ",")` written questions
 per legislative period - written questions being one of the opposition's main
 instruments of control. In government, this number fell to
-`r n_questions_government`, and all but `r n_motions_alone_27` of their motions
+`r n_questions_government`, and all but `r n_motions_alone_government` of their motions
 were joint motions, almost all of them together with their coalition partner ÖVP.
 
 The themes of these items show both continuity and change. Environment and
@@ -1896,7 +2107,7 @@ among the other groups. Other topics which distinguished the Greens in their
 early years lost weight. The situation of people with disabilities, for
 example, was among the five most typical Green keywords in every legislative
 period from 1996 to 2013, and accounted for up to
-`r scales::percent(max(df_theme_share$share[df_theme_share$greens & df_theme_share$theme == "People with disabilities"]), accuracy = 1)`
+`r scales::percent(max_share_disability, accuracy = 1)`
 of their items; since 2019, the Greens have hardly differed from the other
 groups in this respect. Transport and agriculture show a similar pattern.
 At the same time, the Greens increasingly turned to the topics which dominate
@@ -1942,3 +2153,47 @@ more of the floor than its size alone would suggest.
 
 As always, if you spot any errors or have suggestions, please do not hesitate
 to get in touch.
+
+```{r}
+#| code-summary: "Check: figures quoted in 'Just the results, please'"
+#| include: false
+# The summary at the top is rendered before these figures are computed, so it
+# cannot use inline code. Rendering stops here if a quoted figure no longer
+# matches the data.
+pct <- \(x) round(100 * x)
+
+stopifnot(
+  "1986: 8 of 8 newcomers" = fn_status_n(17, "newcomer") == 8,
+  "2019: 23 of 26 newcomers" = all(
+    fn_status_n(27, "newcomer") == 23, fn_value("Greens", 27, "n") == 26
+  ),
+  "2019: Kogler and Maurer returned" = setequal(
+    fn_clean_name(df_mps_long$name[df_mps_long$gp == 27 & df_mps_long$party_s == "Greens" &
+                                     df_mps_long$status == "returnee"]),
+    c("Werner Kogler", "Sigrid Maurer")
+  ),
+  "35 % newcomers without the first period" =
+    pct(fn_lookup(df_newcomer_avg, "excl_first", party_s == "Greens")) == 35,
+  "SPÖ and ÖVP about 25 %" = all(abs(
+    df_newcomer_avg$excl_first[df_newcomer_avg$party_s %in% c("SPÖ", "ÖVP")] - 0.25
+  ) < 0.02),
+  "88 Green MPs" = n_greens_total == 88,
+  "median career 5.7 years" = round(median_years_green, 1) == 5.7,
+  "longest career: Pilz, 23 years" = all(
+    df_longest_green$name == "Peter Pilz", round(df_longest_green$years_green) == 23
+  ),
+  "at least 44 % women since 1990" = pct(min_female_greens_since_18) == 44,
+  "youngest group in 9 of 11 periods" = all(
+    sum(df_youngest$rank_age == 1) == 9, nrow(df_youngest) == 11
+  ),
+  "about 17,000 speeches" = round(nrow(df_green_speeches), -3) == 17000,
+  "Öllinger more than 1,000 speeches" = all(
+    fn_speaker("speeches")$name == "Karl Öllinger", fn_speaker("speeches")$speeches > 1000
+  ),
+  "1990s: speaking time 2 to 3.5 times seat share" = all(between(
+    df_time_ratio$ratio[df_time_ratio$party_s == "Greens" & df_time_ratio$gp %in% 19:21], 2, 3.5
+  )),
+  "271 written questions in government" = n_questions_government == 271,
+  "well over a thousand questions in opposition" = n_questions_opposition[1] > 1000
+)
+```
