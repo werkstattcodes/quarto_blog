@@ -229,23 +229,53 @@ ids_since_1986 <- df_mps_raw |>
 df_birth <- map(ids_since_1986, fn_get_birth_year, .progress = TRUE) |>
   list_rbind()
 
-# plenary speeches of all Green MPs who sat in parliament from the XX. period
-# (1996) on; the parliament's records of speeches start with this period
-ids_greens_since_1996 <- df_mps_raw |>
-  filter(legis_period %in% as.character(as.roman(20:28))) |>
+# speeches of Green MPs 1986-1994 (XVII. and XVIII. period) from the scanned
+# stenographic records; see R/old_transcripts.R. Requires `pdftotext` (poppler).
+source(fs::path(dir_post, "R", "old_transcripts.R"))
+
+# XIX. period only for checking the procedure against the structured data
+df_transcripts_old <- map(17:19, \(gp) get_transcripts(
+  legis_period = gp, meeting_type = "NRSITZ", echo = FALSE
+) |> mutate(gp = gp)) |>
+  list_rbind() |>
+  mutate(meeting_nr = as.integer(str_extract(meeting_number, "^\\d+")))
+
+# download each PDF, keep only the extracted text (the PDFs total ~2.5 GB)
+dir_txt <- fs::path(tempdir(), "transcripts_old")
+fs::dir_create(dir_txt)
+walk(seq_len(nrow(df_transcripts_old)), \(i) {
+  f_txt <- fs::path(dir_txt, sprintf("%02d_%04d.txt", df_transcripts_old$gp[i], df_transcripts_old$meeting_nr[i]))
+  if (fs::file_exists(f_txt)) return()
+  f_pdf <- tempfile(fileext = ".pdf")
+  Sys.sleep(0.5)
+  download.file(df_transcripts_old$meeting_transcript_pdf[i], f_pdf, quiet = TRUE, mode = "wb")
+  # raw mode (no -layout) reads the two columns one after the other
+  system2("pdftotext", c("-enc", "UTF-8", shQuote(f_pdf), shQuote(f_txt)))
+  unlink(f_pdf)
+}, .progress = TRUE)
+
+# Green MPs and their periods as Green MPs
+df_green_mps_old <- df_mps_raw |>
   unnest(mp_details, names_sep = ".") |>
-  filter(str_detect(mp_details.party, "Grün")) |>
-  distinct(pad_intern) |>
-  pull()
+  filter(str_detect(mp_details.party, "Grün"), !str_detect(mp_details.parl_group, "ohne Klub")) |>
+  transmute(pad_intern, name, start = mp_details.mandate_date_start,
+            end = coalesce(mp_details.mandate_date_end, today())) |>
+  distinct()
 
-df_speeches_raw <- map(
-  ids_greens_since_1996,
-  \(id) get_mps_details(pad_intern = id, detail_type = "plenary", echo = FALSE),
-  .progress = TRUE
-) |>
-  list_rbind()
+df_speeches_old <- fs::dir_ls(dir_txt, glob = "*.txt") |>
+  map(\(f) fn_parse_sitting(f) |> mutate(file = fs::path_file(f))) |>
+  list_rbind() |>
+  mutate(gp = as.integer(str_sub(file, 1, 2)),
+         meeting_nr = as.integer(str_extract(file, "(?<=_)\\d+"))) |>
+  left_join(select(df_transcripts_old, gp, meeting_nr, date), by = c("gp", "meeting_nr")) |>
+  # Green speeches; OCR variants of "Grüne" within two characters
+  filter(map_int(str_to_lower(str_remove_all(party_raw, " ")), \(p) as.integer(adist(p, "grüne"))) <= 2) |>
+  fn_match_greens(df_green_mps_old) |>
+  mutate(duration = fn_plausible_duration(duration, words)) |>
+  select(gp, meeting_nr, date, pad_intern, name_raw, start_min, duration, words)
 
-write_rds(df_speeches_raw, fs::path(dir_data, "df_speeches_raw.rds"))
+# 1986-1994 from the records; the XIX. period is covered by the structured data
+write_rds(filter(df_speeches_old, gp %in% 17:18), fs::path(dir_data, "df_speeches_old.rds"))
 
 # start time and duration of every speech in every plenary meeting of the
 # National Council; available from the XIX. period (1994) on.
@@ -289,6 +319,32 @@ df_plenary_speakers <- map2(
 
 write_rds(df_plenary_meetings, fs::path(dir_data, "df_plenary_meetings.rds"))
 write_rds(df_plenary_speakers, fs::path(dir_data, "df_plenary_speakers.rds"), compress = "xz")
+
+# check of the records against the structured data for the XIX. period (1994-1996):
+# Green MPs' speeches in both sources, matched by day, MP and start time (+/- 1 min)
+df_api_19 <- df_plenary_speakers |>
+  filter(legis_period_num == "19", !is.na(pad_intern), str_detect(speaker_name, "\\(G\\)\\s*$"),
+         !str_detect(speaker_name, "^(BM|BK|VK|StS)\\s")) |>
+  left_join(select(df_plenary_meetings, legis_period, meeting_number, date),
+            by = c("legis_period_num" = "legis_period", "meeting_number")) |>
+  transmute(date, pad_intern = as.integer(pad_intern),
+            start_api = as.numeric(str_extract(start_time, "^\\d+")) * 60 + as.numeric(str_extract(start_time, "\\d+$")),
+            minutes_api = as.numeric(str_extract(duration, "^\\d+")) + as.numeric(str_extract(duration, "\\d+$")) / 60)
+df_rec_19 <- filter(df_speeches_old, gp == 19, !is.na(duration), !is.na(start_min))
+df_matched_19 <- df_rec_19 |>
+  inner_join(df_api_19, join_by(date, pad_intern), relationship = "many-to-many") |>
+  filter(abs(start_min - start_api) <= 1) |>
+  slice_min(abs(start_min - start_api), by = c(date, pad_intern, start_min), with_ties = FALSE)
+write_rds(
+  tibble(
+    n_records = sum(df_speeches_old$gp == 19),
+    n_api = nrow(df_api_19),
+    n_durations_compared = nrow(df_matched_19),
+    share_within_1min = mean(abs(df_matched_19$duration - df_matched_19$minutes_api) <= 1),
+    share_within_2min = mean(abs(df_matched_19$duration - df_matched_19$minutes_api) <= 2)
+  ),
+  fs::path(dir_data, "df_speeches_check_19.rds")
+)
 write_rds(df_gp, fs::path(dir_data, "df_gp.rds"))
 write_rds(df_mps_raw, fs::path(dir_data, "df_mps_raw.rds"))
 write_rds(df_birth, fs::path(dir_data, "df_birth.rds"))
@@ -980,127 +1036,22 @@ counterfactual the data cannot settle.
 # Who speaks the most?
 
 ::: {.callout-note}
-## Speeches are only covered from 1994/1996 on
+## Two sources for speeches
 
-The Parliament's structured records of plenary speeches do not reach back to
-the Greens' entry in 1986. The records of individual speeches start with the
-XX. legislative period (January 1996), the data on the duration of speeches
-with the XIX. period (November 1994). The first eight to nine years of the
-Greens in parliament are therefore not included in this section, and all
-figures on speeches refer to the period since 1994 or 1996 respectively.
+The Parliament provides structured data on plenary speeches - with start time
+and duration - only from the XIX. legislative period (November 1994) on. For
+the Greens' first eight years in parliament (1986-1994), their speeches were
+extracted from the scanned stenographic records instead. These records note
+the time at which a speech starts, but not for every speech, and the scanned
+text contains errors. The number of speeches is therefore complete for all
+four decades, their duration before 1994 is known for only about a third of
+the speeches. Comparisons with the other parties are restricted to the period
+since 1994.
 :::
 
 ```{r}
-#| code-summary: "Load and clean plenary speeches of Green MPs"
-df_speeches_raw <- read_rds(fs::path(dir_data, "df_speeches_raw.rds"))
-
-# the parliament's records of speeches start with the XX. period (1996)
-date_start_xx <- df_gp$gp_start[df_gp$gp == 20]
-
-# periods as Green MP from 1996 on
-df_green_spells_xx <- df_spells |>
-  filter(party_s == "Greens", end >= date_start_xx) |>
-  mutate(start = pmax(start, date_start_xx)) |>
-  select(pad_intern, start, end)
-
-df_speeches <- df_speeches_raw |>
-  mutate(
-    pad_intern = as.integer(pad_intern),
-    position = map_chr(position_name, \(x) paste(x, collapse = "; "))
-  ) |>
-  # speeches as MP only (not as member of government)
-  filter(str_detect(position, "Abgeordnete"), !is.na(speech_transcript_url)) |>
-  distinct(pad_intern, speech_transcript_url, .keep_all = TRUE) |>
-  # only speeches held while being a Green MP (e.g. not for the Liste Pilz)
-  inner_join(df_green_spells_xx, join_by(pad_intern, between(date, start, end))) |>
-  distinct(pad_intern, speech_transcript_url, .keep_all = TRUE)
-
-df_speakers <- df_green_spells_xx |>
-  summarise(years = sum(as.numeric(end - start + 1)) / 365.25, .by = pad_intern) |>
-  left_join(count(df_speeches, pad_intern, name = "speeches"), by = "pad_intern") |>
-  left_join(distinct(df_spells, pad_intern, name), by = "pad_intern") |>
-  mutate(
-    name = fn_clean_name(name),
-    speeches = coalesce(speeches, 0L),
-    per_year = speeches / years
-  )
-
-fn_speaker <- \(rank_by, n = 1) slice_max(df_speakers |> filter(years >= 2), .data[[rank_by]], n = n)
-```
-
-Parliamentary careers can also be measured by what MPs do in parliament. The
-most visible activity is speaking in plenary debates. The Parliament's records
-of speeches start with the XX. legislative period in 1996, which means that the
-Greens' first nine years in parliament (1986-1996) are missing here.^[MPs who were already
-in parliament before 1996 - e.g. Peter Pilz, Andreas Wabl, Madeleine Petrovic or
-Terezija Stoisits - are therefore undercounted in terms of total speeches. Their
-speeches per year, however, are only calculated for their time in parliament
-since 1996.] Speeches as members of government (e.g. by Werner Kogler as
-Vice-Chancellor) and speeches for other lists are not counted.
-
-```{r}
-#| code-summary: "Graph: speeches of Green MPs since 1996"
-#| fig-height: 6.5
-#| fig-width: 8
-df_rate_lines <- tibble(rate = c(20, 40), x = 21.5) |>
-  mutate(y = rate * x, label = paste(rate, "speeches\nper year"))
-
-df_speaker_labels <- df_speakers |>
-  filter(speeches >= 300 | (per_year >= 35 & years >= 2))
-
-ggplot(df_speakers, aes(x = years, y = speeches)) +
-  geom_abline(data = df_rate_lines, aes(slope = rate, intercept = 0),
-              linetype = "dashed", color = "grey75") +
-  geom_text(data = df_rate_lines, aes(x = x, y = y, label = label),
-            hjust = 1, vjust = -0.3, size = 2.6, color = "grey50", lineheight = 0.9) +
-  geom_point(color = col_greens, size = 2.2, alpha = 0.8) +
-  ggrepel::geom_text_repel(data = df_speaker_labels, aes(label = name),
-                           size = 2.8, color = "grey20", min.segment.length = 0,
-                           segment.color = "grey70", segment.size = 0.3, seed = 1) +
-  scale_x_continuous(labels = \(x) paste(x, "yrs")) +
-  scale_y_continuous(labels = scales::label_number(big.mark = ",")) +
-  coord_cartesian(xlim = c(0, 22), ylim = c(0, max(df_speakers$speeches) * 1.05), expand = FALSE) +
-  labs(
-    title = "Since 1996, Karl Öllinger was the Greens' most prolific speaker",
-    subtitle = paste(
-      "Plenary speeches of Green MPs since 1996 (XX. legislative period) against their years as Green MP",
-      "in this period. Each dot is one MP. Speeches as member of government are not counted.",
-      sep = "\n"
-    ),
-    caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
-  ) +
-  theme(panel.grid.major.x = element_line(color = "grey92"))
-```
-
-Since 1996, the `r nrow(df_speakers)` Green MPs gave
-`r scales::number(nrow(df_speeches), big.mark = ",")` speeches in the plenary of
-the National Council. The most prolific Green speaker of this period was
-`r fn_speaker("speeches")$name`, with
-`r scales::number(fn_speaker("speeches")$speeches, big.mark = ",")` speeches in
-`r round(fn_speaker("speeches")$years)` years - more than any other Green MP,
-and at a pace of about `r round(fn_speaker("speeches")$per_year)` speeches per
-year. He is followed by Werner Kogler and Gabriela Moser, both of whom also sat
-in parliament for around 20 years. Relative to the time spent in parliament,
-`r fn_speaker("per_year")$name` stands out: in her
-`r round(fn_speaker("per_year")$years)` years as Green MP since 1996, she spoke
-`r round(fn_speaker("per_year")$per_year)` times a year on average.^[Only MPs with
-at least two years in parliament since 1996 are considered for this comparison.]
-
-## How long do they speak?
-
-<!-- TODO: three graphs on speaking time (longest Green speeches, length of
-speeches per party, share of speaking time vs. share of seats); decide which
-to keep -->
-
-The Parliament also records the start time and the duration of every speech in
-the plenary. These data are available from the XIX. legislative period (1994)
-on - two years earlier than the records of speeches used above - and they cover
-all speakers, which allows a comparison with the other parties. The Greens'
-first eight years in parliament (1986-1994), however, are not covered by these
-data either.
-
-```{r}
-#| code-summary: "Load start time and duration of all plenary speeches"
+#| code-summary: "Load plenary speeches: structured data (since 1994) and records (1986-1994)"
+# structured data: start time and duration of all plenary speeches since 1994
 df_plenary_meetings <- read_rds(fs::path(dir_data, "df_plenary_meetings.rds"))
 df_plenary_speakers <- read_rds(fs::path(dir_data, "df_plenary_speakers.rds"))
 
@@ -1119,7 +1070,6 @@ df_speech_time <- df_plenary_speakers |>
     government = str_detect(speaker_name, "^(BM|BK|VK|StS)\\s"),
     non_mp = str_detect(speaker_name, "^(BM|BK|VK|StS|PRRH|MEP|VA|GAST)\\s")
   ) |>
-  filter(!is.na(minutes)) |>
   mutate(speech_id = row_number())
 
 # speeches by MPs; party = party of the MP's mandate on the day of the speech
@@ -1129,21 +1079,131 @@ df_mp_speech_time <- df_speech_time |>
              join_by(pad_intern, between(date, start, end))) |>
   distinct(speech_id, .keep_all = TRUE) |>
   left_join(select(df_gp, gp, gp_start), by = "gp")
+
+# speeches of Green MPs 1986-1994 from the scanned records (see R/old_transcripts.R)
+df_speeches_old <- read_rds(fs::path(dir_data, "df_speeches_old.rds"))
+
+# all speeches of Green MPs, 1986 to today
+df_green_speeches <- bind_rows(
+  df_speeches_old |>
+    transmute(gp, date, pad_intern, minutes = duration, debate_text = NA_character_,
+              source = "records"),
+  df_mp_speech_time |>
+    filter(party_s == "Greens") |>
+    transmute(gp, date, pad_intern, minutes, debate_text, source = "structured data")
+)
+
+# check of the records against the structured data for the XIX. period
+df_check <- read_rds(fs::path(dir_data, "df_speeches_check_19.rds"))
+n_check_records <- df_check$n_records
+n_check_api <- df_check$n_api
+share_check_1min <- df_check$share_within_1min
+
+# speeches and years as Green MP per person
+df_speakers <- df_spells |>
+  filter(party_s == "Greens") |>
+  summarise(years = sum(as.numeric(end - start + 1)) / 365.25, .by = pad_intern) |>
+  left_join(count(df_green_speeches, pad_intern, name = "speeches"), by = "pad_intern") |>
+  left_join(distinct(df_spells, pad_intern, name), by = "pad_intern") |>
+  mutate(
+    name = fn_clean_name(name),
+    speeches = coalesce(speeches, 0L),
+    per_year = speeches / years
+  )
+
+fn_speaker <- \(rank_by, n = 1) slice_max(df_speakers |> filter(years >= 2), .data[[rank_by]], n = n)
 ```
+
+Parliamentary careers can also be measured by what MPs do in parliament. The
+most visible activity is speaking in plenary debates. From November 1994 on, the
+Parliament records every speech in the plenary of the National Council together
+with its start time and duration. For the years before, the speeches of Green
+MPs were taken from the stenographic records of the sittings, which are
+available as scanned documents.^[A speech is identified by a line such as
+"Abgeordneter Dr. Pilz (Grüne):"; question time is left out, as it is not part
+of the structured data either. The procedure was checked against the
+structured data for the XIX. period (1994-1996), for which both sources exist:
+the records yield `r scales::percent(n_check_records / n_check_api, accuracy = 0.1)`
+of the speeches in the structured data, and `r scales::percent(share_check_1min, accuracy = 1)`
+of the durations taken from the records deviate by no more than one minute.]
+Speeches as members of government (e.g. by Werner Kogler as Vice-Chancellor)
+and speeches for other lists are not counted.
+
+```{r}
+#| code-summary: "Graph: speeches of Green MPs"
+#| fig-height: 6.5
+#| fig-width: 8
+df_rate_lines <- tibble(rate = c(20, 40), x = 24.5) |>
+  mutate(y = rate * x, label = paste(rate, "speeches\nper year"))
+
+df_speaker_labels <- df_speakers |>
+  filter(speeches >= 300 | (per_year >= 35 & years >= 2))
+
+ggplot(df_speakers, aes(x = years, y = speeches)) +
+  geom_abline(data = df_rate_lines, aes(slope = rate, intercept = 0),
+              linetype = "dashed", color = "grey75") +
+  geom_text(data = df_rate_lines, aes(x = x, y = y, label = label),
+            hjust = 1, vjust = -0.3, size = 2.6, color = "grey50", lineheight = 0.9) +
+  geom_point(color = col_greens, size = 2.2, alpha = 0.8) +
+  ggrepel::geom_text_repel(data = df_speaker_labels, aes(label = name),
+                           size = 2.8, color = "grey20", min.segment.length = 0,
+                           segment.color = "grey70", segment.size = 0.3, seed = 1) +
+  scale_x_continuous(labels = \(x) paste(x, "yrs")) +
+  scale_y_continuous(labels = scales::label_number(big.mark = ",")) +
+  coord_cartesian(xlim = c(0, 25), ylim = c(0, max(df_speakers$speeches) * 1.05), expand = FALSE) +
+  labs(
+    title = paste(fn_speaker("speeches")$name, "was the Greens' most prolific speaker"),
+    subtitle = paste(
+      "Plenary speeches of Green MPs since 1986 against their years as Green MP. Each dot is one MP.",
+      "Speeches as member of government are not counted. 1986-1994: from the scanned records.",
+      sep = "\n"
+    ),
+    caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
+  ) +
+  theme(panel.grid.major.x = element_line(color = "grey92"))
+```
+
+Since 1986, the `r nrow(df_speakers)` Green MPs gave
+`r scales::number(nrow(df_green_speeches), big.mark = ",")` speeches in the
+plenary of the National Council. The most prolific Green speaker was
+`r fn_speaker("speeches")$name`, with
+`r scales::number(fn_speaker("speeches")$speeches, big.mark = ",")` speeches in
+`r round(fn_speaker("speeches")$years)` years, at a pace of about
+`r round(fn_speaker("speeches")$per_year)` speeches per year.
+`r paste(fn_speaker("speeches", 3)$name[2:3], collapse = " and ")` follow.
+Relative to the time spent in parliament,
+`r fn_speaker("per_year")$name` stands out: in
+`r round(fn_speaker("per_year")$years)` years as a Green MP, she spoke
+`r round(fn_speaker("per_year")$per_year)` times a year on average.^[Only MPs with
+at least two years as Green MP are considered for this comparison.]
+
+## How long do they speak?
+
+<!-- TODO: three graphs on speaking time (longest Green speeches, length of
+speeches per party, share of speaking time vs. share of seats); decide which
+to keep -->
+
+The duration of the speeches tells a somewhat different story than their number.
+For the years before 1994 it is only known for part of the speeches, so the
+longest speeches below may not include every long speech from that period;
+the comparison of the parties starts in 1994.
 
 ```{r}
 #| code-summary: "Graph: the longest speeches by Greens"
 #| fig-height: 6.5
 #| fig-width: 9
 df_green_long <- bind_rows(
-  df_mp_speech_time |> filter(party_s == "Greens") |> mutate(role = "as MP"),
-  df_speech_time |> filter(government, party_code == "G") |> mutate(role = "as member of government")
+  df_green_speeches |> mutate(role = "as MP"),
+  df_speech_time |>
+    filter(government, party_code == "G") |>
+    transmute(gp, date, pad_intern, minutes, debate_text, role = "as member of government")
 ) |>
+  filter(!is.na(minutes)) |>
   slice_max(minutes, n = 15, with_ties = FALSE) |>
+  left_join(distinct(df_spells, pad_intern, name), by = "pad_intern") |>
   mutate(
-    name = str_remove(speaker_name, "\\s*\\([^)]+\\)\\s*$") |>
-      str_remove("^(BM|BK|VK|StS)\\s") |> fn_clean_name(),
-    occasion = debate_text |> str_squish() |> str_trunc(55),
+    name = fn_clean_name(name),
+    occasion = coalesce(str_trunc(str_squish(debate_text), 55), "(from the scanned records)"),
     label = paste0(name, ", ", format(date, "%d.%m.%Y")),
     label = fct_reorder(label, minutes)
   )
@@ -1155,8 +1215,12 @@ ggplot(df_green_long, aes(x = minutes, y = label, fill = role)) +
   scale_fill_manual(values = c(`as MP` = col_greens, `as member of government` = "grey45")) +
   scale_x_continuous(labels = \(x) paste(x, "min"), expand = expansion(mult = c(0, 0.08))) +
   labs(
-    title = "The longest speeches by Greens in the plenary since 1994",
-    subtitle = "Plenary speeches of the National Council since 1994 (XIX. legislative period). Text in bars: debate.",
+    title = "The longest speeches by Greens in the plenary",
+    subtitle = paste(
+      "Plenary speeches of the National Council since 1986. Text in bars: debate.",
+      "1986-1994: from the scanned records; duration known for about a third of the speeches.",
+      sep = "\n"
+    ),
     caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
   ) +
   theme(panel.grid.major.y = element_blank(), panel.grid.major.x = element_line(color = "grey92"))
@@ -1168,7 +1232,7 @@ ggplot(df_green_long, aes(x = minutes, y = label, fill = role)) +
 #| fig-width: 9
 # factual corrections (§ 58 GOG) are short by rule and therefore left out
 df_speech_length <- df_mp_speech_time |>
-  filter(party_s %in% vec_parties, wm_type != "tb") |>
+  filter(party_s %in% vec_parties, wm_type != "tb", !is.na(minutes)) |>
   summarise(value = median(minutes), lo = quantile(minutes, 0.25), hi = quantile(minutes, 0.75),
             .by = c(gp_start, party_s))
 
@@ -1190,7 +1254,7 @@ fn_plot_party_metric(
 #| fig-width: 9
 # share of all MPs' speaking time per legislative period ...
 df_time_share <- df_mp_speech_time |>
-  summarise(minutes = sum(minutes), .by = c(gp, gp_start, party_s)) |>
+  summarise(minutes = sum(minutes, na.rm = TRUE), .by = c(gp, gp_start, party_s)) |>
   mutate(share = minutes / sum(minutes), .by = gp) |>
   filter(party_s %in% vec_parties) |>
   transmute(gp, gp_start, party_s, measure = "share of speaking time", value = share)
