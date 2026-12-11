@@ -612,6 +612,7 @@ fn_dist <- \(party, period, var) df_exp_dist_summary[[var]][df_exp_dist_summary$
 
 ```{r}
 #| code-summary: "Graph: median and interquartile range of prior experience per party"
+#| warning: false
 #| fig-height: 6
 #| fig-width: 9
 # ParlAT's party colours; since NEOS and SPÖ are hard to tell apart, every line
@@ -1053,6 +1054,116 @@ ggplot(mapping = aes(x = gp_start, y = value)) +
   ) +
   theme(strip.placement = "outside", panel.spacing = unit(0.5, "cm"),
         strip.text.y.left = element_text(angle = 90, hjust = 0.5, face = "bold"))
+```
+
+<!-- TODO: the four graphs below show age and share of women per party, each in
+two variants (one panel / one panel per party); keep one variant, and decide
+whether they replace the Greens-vs-each-party graph above -->
+
+```{r}
+#| code-summary: "Helper: plot a metric per party over time (one panel or one panel per party)"
+# df needs: gp_start, party_s, value; optionally lo and hi for vertical bars
+fn_plot_party_metric <- function(df, variant = c("one_panel", "facets"),
+                                 title, subtitle, y_labels) {
+  variant <- match.arg(variant)
+  df <- df |>
+    complete(gp_start, party_s) |>
+    filter(!(party_s == "NEOS" & gp_start < as.Date("2013-01-01"))) |>
+    mutate(party_s = factor(party_s, levels = vec_parties), is_greens = party_s == "Greens")
+  has_bars <- all(c("lo", "hi") %in% names(df))
+
+  if (variant == "one_panel") {
+    pos <- position_dodge(width = 500)
+    df_labels <- df |> filter(!is.na(value)) |> slice_max(gp_start, by = party_s)
+    p <- ggplot(df, aes(x = gp_start, y = value, color = party_s, group = party_s))
+    if (has_bars) {
+      p <- p + geom_linerange(aes(ymin = lo, ymax = hi), position = pos,
+                              linewidth = 0.5, alpha = 0.6, na.rm = TRUE)
+    }
+    p <- p +
+      geom_line(aes(linewidth = is_greens), position = pos, na.rm = TRUE) +
+      geom_point(aes(size = is_greens), position = pos, na.rm = TRUE) +
+      ggrepel::geom_text_repel(
+        data = df_labels, aes(label = party_s),
+        position = position_nudge(x = 500), hjust = 0, direction = "y",
+        size = 3.2, fontface = "bold", segment.color = NA, seed = 1
+      ) +
+      scale_linewidth_manual(values = c(`TRUE` = 1.2, `FALSE` = 0.6), guide = "none") +
+      scale_size_manual(values = c(`TRUE` = 2.3, `FALSE` = 1.6), guide = "none") +
+      scale_x_date(breaks = df_gp$gp_start[df_gp$gp >= 17], labels = \(x) year(x),
+                   expand = expansion(mult = c(0.02, 0.07))) +
+      theme(axis.text.x = element_text(size = rel(0.75)))
+  } else {
+    p <- ggplot(df, aes(x = gp_start, y = value, color = party_s))
+    if (has_bars) {
+      p <- p + geom_linerange(aes(ymin = lo, ymax = hi), linewidth = 0.9, alpha = 0.45, na.rm = TRUE)
+    }
+    p <- p +
+      geom_line(linewidth = 0.8, na.rm = TRUE) +
+      geom_point(size = 1.8, na.rm = TRUE) +
+      facet_wrap(~party_s, nrow = 1) +
+      scale_x_date(breaks = as.Date(paste0(c(1990, 2005, 2020), "-01-01")), date_labels = "%Y") +
+      theme(panel.spacing = unit(0.4, "cm"))
+  }
+
+  p +
+    scale_color_manual(values = vec_party_colors, guide = "none") +
+    scale_y_continuous(labels = y_labels) +
+    labs(title = title, subtitle = subtitle, caption = txt_caption) +
+    theme(panel.grid.major.x = element_line(color = "grey95"))
+}
+
+# median age and interquartile range per party and period
+df_age_iqr <- df_mps_long |>
+  filter(party_s %in% vec_parties) |>
+  summarise(value = median(age_at_start),
+            lo = quantile(age_at_start, 0.25),
+            hi = quantile(age_at_start, 0.75),
+            .by = c(gp_start, party_s))
+
+df_female <- df_party_gp |>
+  transmute(gp_start, party_s = as.character(party_s), value = share_female)
+
+txt_age_subtitle <- paste(
+  "Age of MPs on the first day of each legislative period, based on the year of birth.",
+  "Dots: median; vertical bars: interquartile range (middle 50 % of MPs).",
+  sep = "\n"
+)
+txt_female_subtitle <- "Share of women among the MPs on the first day of each legislative period."
+```
+
+```{r}
+#| code-summary: "Graph: median age per party (one panel)"
+#| warning: false
+#| fig-height: 6
+#| fig-width: 9
+fn_plot_party_metric(df_age_iqr, "one_panel", "Median age of MPs per party",
+                     txt_age_subtitle, \(x) paste(x, "yrs"))
+```
+
+```{r}
+#| code-summary: "Graph: median age per party (one panel per party)"
+#| fig-height: 4.5
+#| fig-width: 9
+fn_plot_party_metric(df_age_iqr, "facets", "Median age of MPs per party",
+                     txt_age_subtitle, \(x) paste(x, "yrs"))
+```
+
+```{r}
+#| code-summary: "Graph: share of women per party (one panel)"
+#| warning: false
+#| fig-height: 6
+#| fig-width: 9
+fn_plot_party_metric(df_female, "one_panel", "Share of women among MPs per party",
+                     txt_female_subtitle, scales::label_percent())
+```
+
+```{r}
+#| code-summary: "Graph: share of women per party (one panel per party)"
+#| fig-height: 4.5
+#| fig-width: 9
+fn_plot_party_metric(df_female, "facets", "Share of women among MPs per party",
+                     txt_female_subtitle, scales::label_percent())
 ```
 
 ```{r}
