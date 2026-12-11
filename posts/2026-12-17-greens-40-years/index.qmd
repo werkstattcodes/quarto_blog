@@ -526,7 +526,150 @@ largely re-elected in 2024, the Greens' MPs now bring along 5.6 years on average
 
 # Who stays?
 
-<!-- TODO: heatmap Green MPs x GP; timeline of the longest careers (df_blocks) -->
+```{r}
+#| code-summary: "Parliamentary careers of all Green MPs"
+fn_clean_name <- function(x) {
+  x |>
+    str_remove(",.*$") |>              # post-nominal titles (", BA", ", MSc", ...)
+    str_remove_all("\\S*\\.\\S*\\s*") |> # pre-nominal titles (Dr., Mag., Dipl.-Ing., ...)
+    str_squish()
+}
+
+ids_greens <- df_spells |>
+  filter(party_s == "Greens") |>
+  distinct(pad_intern) |>
+  pull()
+
+# all NR spells of Green MPs, incl. spells for other lists (e.g. Liste Pilz)
+df_green_spells <- df_spells |>
+  filter(pad_intern %in% ids_greens) |>
+  mutate(is_green = party_s == "Greens")
+
+df_green_careers <- df_green_spells |>
+  summarise(
+    name = fn_clean_name(first(name)),
+    years_green = sum(as.numeric(end - start + 1)[is_green]) / 365.25,
+    first_entry = min(start),
+    last_exit = max(end),
+    active = max(end) >= today(),
+    .by = pad_intern
+  ) |>
+  arrange(first_entry, name) |>
+  mutate(row = row_number())
+
+n_greens_total <- nrow(df_green_careers)
+```
+
+Over the four decades, `r n_greens_total` persons sat in the National Council
+for the Greens. The graph below shows each of them as a line, ordered by the
+date they first entered parliament.
+
+```{r}
+#| code-summary: "Graph: careers of all Green MPs"
+#| fig-height: 11
+#| fig-width: 8
+df_plot_careers <- df_green_spells |>
+  left_join(select(df_green_careers, pad_intern, row), by = "pad_intern")
+
+df_career_labels <- df_green_careers |>
+  filter(years_green > 10) |>
+  mutate(label = paste0(name, " (", round(years_green), ")"))
+
+ggplot(df_plot_careers) +
+  # the period without Green MPs
+  annotate("rect", xmin = as.Date("2017-11-09"), xmax = as.Date("2019-10-22"),
+           ymin = -Inf, ymax = Inf, fill = "grey95") +
+  annotate("text", x = as.Date("2018-11-01"), y = 1, label = "no Greens\nin parliament",
+           size = 2.6, color = "grey45", vjust = 1, lineheight = 0.9) +
+  geom_segment(aes(x = start, xend = end, y = row, yend = row,
+                   color = if_else(is_green, "Green MP", "other list or no club")),
+               linewidth = 1.6) +
+  geom_text(data = df_career_labels,
+            aes(x = last_exit, y = row, label = label),
+            hjust = 0, nudge_x = 150, size = 2.5, color = "grey20") +
+  scale_y_reverse(breaks = NULL, expand = expansion(add = 1)) +
+  scale_x_date(breaks = as.Date(paste0(seq(1985, 2025, 5), "-01-01")), date_labels = "%Y",
+               expand = expansion(mult = c(0.01, 0.01))) +
+  scale_color_manual(values = c(`Green MP` = col_greens, `other list or no club` = "grey60")) +
+  # leave room on the right for the labels
+  coord_cartesian(clip = "off") +
+  labs(
+    title = "Waves of newcomers - and a cliff in 2017",
+    subtitle = paste(
+      "Each line is one of the", n_greens_total, "persons who sat in the National Council for the Greens,",
+      "ordered by first entry.\nNamed: MPs with more than 10 years as Green MPs (years in brackets)."
+    ),
+    caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
+  ) +
+  theme(panel.grid.major.y = element_blank(),
+        panel.grid.major.x = element_line(color = "grey92"),
+        plot.margin = margin(r = 2.6, unit = "cm"))
+```
+
+```{r}
+#| code-summary: "Key figures on the careers of Green MPs"
+df_long_careers <- filter(df_green_careers, years_green > 10)
+date_exit_2017 <- gp25$gp_end
+
+n_long <- nrow(df_long_careers)
+n_long_ended_2017 <- sum(df_long_careers$last_exit == date_exit_2017)
+n_ended_2017 <- sum(df_green_careers$last_exit == date_exit_2017)
+median_years_green <- median(df_green_careers$years_green)
+```
+
+The graph reveals the rhythm of the Green group. New MPs did not trickle in
+continuously, but arrived in waves with each election - in 1986, 1990, 1994,
+1999, 2006, 2008, 2013 and, most massively, in 2019. Some of these waves produced remarkably long careers.
+The cohort of 1994 brought Alexander Van der Bellen, Gabriela Moser and Karl
+Öllinger to parliament, the cohort of 1999 Werner Kogler, Eva
+Glawischnig-Piesczek, Dieter Brosz and Wolfgang Pirklhuber - all of them stayed
+for more than 17 years. The longest Green career, though, is that of Peter Pilz:
+23 years as a Green MP, with a break between 1991 and 1999.
+
+Overall, `r n_long` of the `r n_greens_total` Green MPs sat in parliament for
+more than ten years; the median Green MP stayed
+`r scales::number(median_years_green, accuracy = 0.1)` years. The graph also
+shows how many careers did not end voluntarily. On 8 November 2017, the last day
+of the XXV. period, the parliamentary careers of `r n_ended_2017` Green MPs ended
+at once - among them `r n_long_ended_2017` of the `r n_long` long-serving MPs.
+Only Werner Kogler and Sigrid Maurer, the two MPs with more than ten years who
+are still in office today, bridged the gap.
+
+```{r}
+#| code-summary: "Length of completed careers by party (MPs who entered since 1986)"
+# party of the first mandate; careers that have not ended yet are excluded
+df_first_party <- df_spells |>
+  arrange(start) |>
+  distinct(pad_intern, .keep_all = TRUE) |>
+  select(pad_intern, entry = start, party_first = party_s)
+
+df_completed <- df_blocks |>
+  summarise(years = sum(as.numeric(block_end - block_start + 1)) / 365.25,
+            last_exit = max(block_end), .by = pad_intern) |>
+  left_join(df_first_party, by = "pad_intern") |>
+  filter(entry >= as.Date("1986-12-17"), last_exit < today() - 1,
+         party_first %in% vec_parties)
+
+df_completed_summary <- df_completed |>
+  summarise(n = n(), median_years = median(years), share_over_10 = mean(years > 10),
+            .by = party_first) |>
+  arrange(desc(median_years))
+
+df_completed_summary |>
+  mutate(median_years = round(median_years, 1),
+         share_over_10 = scales::percent(share_over_10, accuracy = 1))
+```
+
+Do Green MPs stay shorter or longer than those of other parties? Looking at all
+MPs who entered the National Council since 1986 and have since left it, the
+answer is: neither. The median Green MP stayed five years, exactly as long as
+the median MP of the ÖVP. SPÖ MPs stayed somewhat longer (6.9 years), FPÖ and
+NEOS MPs somewhat shorter (4 and 3.9 years).^[The comparison only covers MPs
+whose career has ended, and assigns them to the party for which they first
+entered parliament. For the Greens, the figure is pulled down by the exit in
+2017, which cut short a considerable number of careers.] Without the forced
+exit of 2017, the Greens would probably rank higher - but this is a
+counterfactual the data cannot settle.
 
 # The break of 2017 and the return in 2019
 
