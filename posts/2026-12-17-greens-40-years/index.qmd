@@ -1021,6 +1021,149 @@ in parliament for around 20 years. Relative to the time spent in parliament,
 `r round(fn_speaker("per_year")$per_year)` times a year on average.^[Only MPs with
 at least two years in parliament since 1996 are considered for this comparison.]
 
+## How long do they speak?
+
+<!-- TODO: three graphs on speaking time (longest Green speeches, length of
+speeches per party, share of speaking time vs. share of seats); decide which
+to keep -->
+
+The Parliament also records the start time and the duration of every speech in
+the plenary. These data are available from the XIX. legislative period (1994)
+on - two years earlier than the records of speeches used above - and they cover
+all speakers, which allows a comparison with the other parties.
+
+```{r}
+#| code-summary: "Load start time and duration of all plenary speeches"
+df_plenary_meetings <- read_rds(fs::path(dir_data, "df_plenary_meetings.rds"))
+df_plenary_speakers <- read_rds(fs::path(dir_data, "df_plenary_speakers.rds"))
+
+fn_minutes <- \(x) as.numeric(str_extract(x, "^\\d+")) + as.numeric(str_extract(x, "\\d+$")) / 60
+
+df_speech_time <- df_plenary_speakers |>
+  filter(!is.na(pad_intern)) |>
+  left_join(select(df_plenary_meetings, legis_period, meeting_number, date),
+            by = c("legis_period_num" = "legis_period", "meeting_number")) |>
+  transmute(
+    gp = as.integer(legis_period_num), date,
+    pad_intern = as.integer(pad_intern), speaker_name, wm_type, debate_text,
+    minutes = fn_minutes(duration),
+    party_code = str_extract(speaker_name, "\\(([^)]+)\\)\\s*$", group = 1),
+    # members of government, President of the Court of Audit, MEPs, ombudsmen, guests
+    government = str_detect(speaker_name, "^(BM|BK|VK|StS)\\s"),
+    non_mp = str_detect(speaker_name, "^(BM|BK|VK|StS|PRRH|MEP|VA|GAST)\\s")
+  ) |>
+  filter(!is.na(minutes)) |>
+  mutate(speech_id = row_number())
+
+# speeches by MPs; party = party of the MP's mandate on the day of the speech
+df_mp_speech_time <- df_speech_time |>
+  filter(!non_mp) |>
+  inner_join(select(df_spells, pad_intern, start, end, party_s),
+             join_by(pad_intern, between(date, start, end))) |>
+  distinct(speech_id, .keep_all = TRUE) |>
+  left_join(select(df_gp, gp, gp_start), by = "gp")
+```
+
+```{r}
+#| code-summary: "Graph: the longest speeches by Greens"
+#| fig-height: 6.5
+#| fig-width: 9
+df_green_long <- bind_rows(
+  df_mp_speech_time |> filter(party_s == "Greens") |> mutate(role = "as MP"),
+  df_speech_time |> filter(government, party_code == "G") |> mutate(role = "as member of government")
+) |>
+  slice_max(minutes, n = 15, with_ties = FALSE) |>
+  mutate(
+    name = str_remove(speaker_name, "\\s*\\([^)]+\\)\\s*$") |>
+      str_remove("^(BM|BK|VK|StS)\\s") |> fn_clean_name(),
+    occasion = debate_text |> str_squish() |> str_trunc(55),
+    label = paste0(name, ", ", format(date, "%d.%m.%Y")),
+    label = fct_reorder(label, minutes)
+  )
+
+ggplot(df_green_long, aes(x = minutes, y = label, fill = role)) +
+  geom_col(width = 0.7) +
+  geom_text(aes(label = occasion), x = 0.8, hjust = 0, size = 2.6, color = "white") +
+  geom_text(aes(label = round(minutes)), hjust = -0.3, size = 2.8, color = "grey30") +
+  scale_fill_manual(values = c(`as MP` = col_greens, `as member of government` = "grey45")) +
+  scale_x_continuous(labels = \(x) paste(x, "min"), expand = expansion(mult = c(0, 0.08))) +
+  labs(
+    title = "The longest speeches by Greens in the plenary",
+    subtitle = "Plenary speeches of the National Council since 1994 (XIX. legislative period). Text in bars: debate.",
+    caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
+  ) +
+  theme(panel.grid.major.y = element_blank(), panel.grid.major.x = element_line(color = "grey92"))
+```
+
+```{r}
+#| code-summary: "Graph: length of MPs' speeches per party"
+#| fig-height: 4.5
+#| fig-width: 9
+# factual corrections (§ 58 GOG) are short by rule and therefore left out
+df_speech_length <- df_mp_speech_time |>
+  filter(party_s %in% vec_parties, wm_type != "tb") |>
+  summarise(value = median(minutes), lo = quantile(minutes, 0.25), hi = quantile(minutes, 0.75),
+            .by = c(gp_start, party_s))
+
+fn_plot_party_metric(
+  df_speech_length, "facets", "Length of MPs' speeches per party",
+  paste(
+    "Plenary speeches of MPs, without factual corrections. Dots: median; vertical bars: interquartile range.",
+    "Since the XIX. legislative period (1994).",
+    sep = "\n"
+  ),
+  \(x) paste(x, "min"),
+  caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
+)
+```
+
+```{r}
+#| code-summary: "Graph: share of speaking time vs. share of seats"
+#| fig-height: 4.5
+#| fig-width: 9
+# share of all MPs' speaking time per legislative period ...
+df_time_share <- df_mp_speech_time |>
+  summarise(minutes = sum(minutes), .by = c(gp, gp_start, party_s)) |>
+  mutate(share = minutes / sum(minutes), .by = gp) |>
+  filter(party_s %in% vec_parties) |>
+  transmute(gp, gp_start, party_s, measure = "share of speaking time", value = share)
+
+# ... compared with the share of seats on the first day of the period
+df_seat_share <- df_mps_long |>
+  filter(gp %in% df_time_share$gp) |>
+  count(gp, gp_start, party_s) |>
+  mutate(value = n / sum(n), .by = gp) |>
+  filter(party_s %in% vec_parties) |>
+  transmute(gp, gp_start, party_s, measure = "share of seats", value)
+
+df_shares <- bind_rows(df_time_share, df_seat_share) |>
+  mutate(party_s = factor(party_s, levels = vec_parties)) |>
+  complete(nesting(gp, gp_start), party_s, measure) |>
+  filter(!(party_s == "NEOS" & gp < 25))
+
+ggplot(df_shares, aes(x = gp_start, y = value, linetype = measure)) +
+  geom_line(aes(color = if_else(measure == "share of seats", "seats", as.character(party_s))),
+            linewidth = 0.8, na.rm = TRUE) +
+  geom_point(data = \(d) filter(d, measure == "share of speaking time"),
+             aes(color = as.character(party_s)), size = 1.6, na.rm = TRUE) +
+  facet_wrap(~party_s, nrow = 1) +
+  scale_color_manual(values = c(vec_party_colors, seats = "grey55"), guide = "none") +
+  scale_linetype_manual(values = c(`share of speaking time` = "solid", `share of seats` = "22")) +
+  scale_x_date(breaks = as.Date(paste0(c(2000, 2020), "-01-01")), date_labels = "%Y") +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(
+    title = "Share of speaking time and share of seats",
+    subtitle = paste(
+      "Solid: share of all MPs' speaking time in the plenary per legislative period.",
+      "Dashed: share of seats on the first day of the period. Since the XIX. legislative period (1994).",
+      sep = "\n"
+    ),
+    caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
+  ) +
+  theme(panel.grid.major.x = element_line(color = "grey95"), panel.spacing = unit(0.4, "cm"),
+        legend.key.width = unit(1.2, "cm"))
+```
+
 # The break of 2017 and the return in 2019
 
 The general election of October 2017 ended with a shock for the Greens. With
@@ -1222,7 +1365,7 @@ whether they replace the Greens-vs-each-party graph above -->
 #| code-summary: "Helper: plot a metric per party over time (one panel or one panel per party)"
 # df needs: gp_start, party_s, value; optionally lo and hi for vertical bars
 fn_plot_party_metric <- function(df, variant = c("one_panel", "facets"),
-                                 title, subtitle, y_labels) {
+                                 title, subtitle, y_labels, caption = txt_caption) {
   variant <- match.arg(variant)
   df <- df |>
     complete(gp_start, party_s) |>
@@ -1267,7 +1410,7 @@ fn_plot_party_metric <- function(df, variant = c("one_panel", "facets"),
   p +
     scale_color_manual(values = vec_party_colors, guide = "none") +
     scale_y_continuous(labels = y_labels) +
-    labs(title = title, subtitle = subtitle, caption = txt_caption) +
+    labs(title = title, subtitle = subtitle, caption = caption) +
     theme(panel.grid.major.x = element_line(color = "grey95"))
 }
 
