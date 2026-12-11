@@ -4,8 +4,8 @@ description: |
   On 17 December 1986 the Greens entered Austria's National Council for the
   first time. Using {ParlAT}, this post traces how the Green parliamentary group
   changed over four decades: renewal and experience, the 2017-2019 break,
-  gender, age, and long parliamentary careers - and how the Greens compare to
-  the other parties.
+  gender, age, long parliamentary careers, speeches and the topics the Greens
+  put on the agenda - and how the Greens compare to the other parties.
 date: 2026-12-17
 date-modified: last-modified
 categories:
@@ -38,6 +38,16 @@ knitr:
   MPs. Since 1990, at least 44 % of Green MPs have been women.
 - **Age.** The Greens had the youngest group in 9 of their 11 periods in
   parliament - and they are the youngest group again since 2019.
+- **Speeches.** Green MPs gave about 17,000 plenary speeches since 1986; Karl
+  Öllinger alone gave more than 1,000. In the 1990s, the Greens' share of
+  speaking time was two to three and a half times their share of seats; in government,
+  the gap almost disappeared.
+- **Agenda.** Environment and energy remained the Greens' trademark. Former
+  niche topics such as disability faded, while security and justice gained
+  weight. In government, the number of written questions by Green MPs fell
+  from well over a thousand to 271 per period.
+<!-- TODO: replace hard-coded figures in this list with inline R once the
+choice of graphs is final -->
 
 # Context
 
@@ -51,14 +61,16 @@ Forty years later, the Greens have long ceased to be the newcomers in the
 chamber. They have been in opposition and in government, they have produced a
 Federal President, they dropped out of parliament in 2017 and came back two
 years later. This anniversary seemed to me a good occasion to look at how the
-Green parliamentary group itself has changed over these four decades. Not in
-terms of policies or votes, but in terms of the people who make up the group:
+Green parliamentary group itself has changed over these four decades. The focus
+is on the people who make up the group, and on what they did in parliament:
 
 - How much experience did Green MPs bring along, and how much did the group
   renew itself from one legislative period to the next?
 - Who stayed for a long time, and what did the exit in 2017 do to the group?
+- Who spoke the most, and how much speaking time did the Greens get?
 - How did the share of women and the age of Green MPs develop - and are the
   Greens still the young, female group they are often taken to be?
+- Which topics did the Greens put on the agenda, and how did they change?
 
 Wherever it makes sense, I compare the Greens with the other four parties
 currently represented in the National Council. As always, the analysis is
@@ -792,7 +804,35 @@ df_exp_dist_summary <- df_exp_dist |>
   )
 
 fn_dist <- \(party, period, var) df_exp_dist_summary[[var]][df_exp_dist_summary$party_s == party & df_exp_dist_summary$gp == period]
+
+max_greens <- max(df_exp_dist_summary$max[df_exp_dist_summary$party_s == "Greens"])
+max_big <- max(df_exp_dist_summary$max[df_exp_dist_summary$party_s %in% c("SPÖ", "ÖVP")])
 ```
+
+Averages, however, hide how experience is distributed within a group. The graph
+above therefore shows every single MP. What stands out first is that SPÖ and ÖVP
+have a long tail of veterans in every period: MPs who had already sat in
+parliament for 15, 20 or even
+`r floor(max_big)` years. The Greens never had such a tail. The most
+experienced Green MP at the start of a period was Peter Pilz in 2013, with
+`r round(max_greens)` years.
+
+Up to 2002, the whole Green group stayed within a range of about a decade. From
+2006 on, the spread of experience in the Green group resembled that of the two
+big parties: in 2006, half of the Green MPs had between
+`r round(fn_dist("Greens", 23, "q1"), 1)` and
+`r round(fn_dist("Greens", 23, "q3"), 1)` years of experience. In 2019, the box
+collapses to zero, with only Werner Kogler far above the rest. And in 2024 it
+shrinks to a single line: median and both quartiles are at
+`r round(fn_dist("Greens", 28, "median"))` years, since almost the entire group
+had entered parliament together in 2019. The Greens are not the only party
+which experienced such a collapse, though. After the split of the BZÖ, the
+median FPÖ MP in 2006 and 2008 had no prior experience at all.
+
+The same information can be condensed into one line per party: the median MP
+and the range covered by the middle half of the group. This makes the two
+collapses of the Greens' experience - and the much smaller spread compared
+to SPÖ and ÖVP - easier to follow over time.
 
 ```{r}
 #| code-summary: "Graph: median and interquartile range of prior experience per party"
@@ -869,30 +909,7 @@ df_exp_iqr |>
   ) +
   theme(panel.grid.major.x = element_line(color = "grey95"),
         panel.spacing = unit(0.4, "cm"))
-
-max_greens <- max(df_exp_dist_summary$max[df_exp_dist_summary$party_s == "Greens"])
-max_big <- max(df_exp_dist_summary$max[df_exp_dist_summary$party_s %in% c("SPÖ", "ÖVP")])
 ```
-
-Averages, however, hide how experience is distributed within a group. The graph
-above therefore shows every single MP. What stands out first is that SPÖ and ÖVP
-have a long tail of veterans in every period: MPs who had already sat in
-parliament for 15, 20 or even
-`r floor(max_big)` years. The Greens never had such a tail. The most
-experienced Green MP at the start of a period was Peter Pilz in 2013, with
-`r round(max_greens)` years.
-
-Up to 2002, the whole Green group stayed within a range of about a decade. From
-2006 on, the spread of experience in the Green group resembled that of the two
-big parties: in 2006, half of the Green MPs had between
-`r round(fn_dist("Greens", 23, "q1"), 1)` and
-`r round(fn_dist("Greens", 23, "q3"), 1)` years of experience. In 2019, the box
-collapses to zero, with only Werner Kogler far above the rest. And in 2024 it
-shrinks to a single line: median and both quartiles are at
-`r round(fn_dist("Greens", 28, "median"))` years, since almost the entire group
-had entered parliament together in 2019. The Greens are not the only party
-which experienced such a collapse, though. After the split of the BZÖ, the
-median FPÖ MP in 2006 and 2008 had no prior experience at all.
 
 
 # Who stays?
@@ -1232,6 +1249,30 @@ ggplot(df_green_long, aes(x = minutes, y = label, fill = role)) +
     caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
   ) +
   theme(panel.grid.major.y = element_blank(), panel.grid.major.x = element_line(color = "grey92"))
+
+df_green_long_mp <- filter(df_green_long, role == "as MP")
+df_green_long_gov <- filter(df_green_long, role != "as MP")
+```
+
+The longest speeches by Greens since 1994 were not given by an MP, but by a
+member of government. As Minister of Health during the COVID-19 pandemic,
+Rudolf Anschober answered urgent questions ("Dringliche Anfragen") at length -
+the longest of his answers took
+`r round(max(df_green_long_gov$minutes))` minutes.^[Members of government are
+not bound by the speaking time limits that apply to MPs.]
+<!-- TODO: check footnote on speaking time limits for members of government (GOG) -->
+All of the longest speeches by Green MPs date from the mid-1990s; the longest was
+`r df_green_long_mp$name[1]`'s speech of
+`r round(df_green_long_mp$minutes[1])` minutes on
+`r format(df_green_long_mp$date[1], "%d %B %Y")`. After 1996, not a single
+Green MP spoke for more than 25 minutes. As the next graph shows, this is not a
+Green peculiarity: speeches have become shorter in all parties.
+
+```{r}
+#| code-summary: "Check: long speeches by Green MPs per year"
+df_green_speeches |>
+  filter(source == "structured data", minutes > 25) |>
+  count(year = year(date), name = "speeches > 25 min")
 ```
 
 ```{r}
@@ -1254,7 +1295,23 @@ fn_plot_party_metric(
   \(x) paste(x, "min"),
   caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
 )
+
+fn_length <- \(party, period) round(df_speech_length$value[df_speech_length$party_s == party &
+                                                             df_speech_length$gp_start == df_gp$gp_start[df_gp$gp == period]], 1)
 ```
+
+Speeches in the National Council have become considerably shorter. In
+1994, the median speech of a Green MP lasted
+`r fn_length("Greens", 19)` minutes; by 2019, it was down to
+`r fn_length("Greens", 27)` minutes. The other parties show the same trend, which
+points to the rules and practices of the plenary rather than to any single
+group.
+<!-- TODO: check whether a change in the rules on speaking time (GOG reform,
+block speaking time) explains the drop in the late 1990s -->
+What does stand out is that, until 2013, Green MPs gave the longest speeches of
+all parties in almost every period. This changed when the Greens joined the
+government: in 2019, the median speech of a Green MP was about as long as those
+of the other parties.
 
 ```{r}
 #| code-summary: "Graph: share of speaking time vs. share of seats"
@@ -1301,7 +1358,31 @@ ggplot(df_shares, aes(x = gp_start, y = value, linetype = measure)) +
   ) +
   theme(panel.grid.major.x = element_line(color = "grey95"), panel.spacing = unit(0.4, "cm"),
         legend.key.width = unit(1.2, "cm"))
+
+df_time_ratio <- df_shares |>
+  filter(!is.na(value)) |>
+  pivot_wider(names_from = measure, values_from = value) |>
+  mutate(ratio = `share of speaking time` / `share of seats`)
+
+fn_ratio <- \(party, period) round(df_time_ratio$ratio[df_time_ratio$party_s == party & df_time_ratio$gp == period], 1)
+range_ratio_big <- df_time_ratio |> filter(party_s %in% c("SPÖ", "ÖVP")) |> pull(ratio) |> range() |> round(1)
 ```
+
+Small groups get more than their share of the floor. Speaking time in the
+plenary is not distributed strictly in proportion to the number of seats, and
+opposition groups use instruments such as urgent questions to put debates on
+the agenda.
+<!-- TODO: check the description of how speaking time is allocated
+(Präsidialkonferenz, "Wiener Stunde") and possibly name it -->
+The Greens made the most of this. In the 1990s, their share of the MPs'
+speaking time was between two and three and a half times their share of seats -
+in 1996, `r fn_ratio("Greens", 20)` times. SPÖ and ÖVP, by contrast, spoke less
+than their share of seats in almost every period (between
+`r range_ratio_big[1]` and `r range_ratio_big[2]` times).
+Over the years, the Greens' advantage shrank as their group grew, and it
+almost disappeared when they joined the government: in 2019, the ratio was
+`r fn_ratio("Greens", 27)`. Back in opposition since 2024, the Greens are again
+speaking well above their weight (`r fn_ratio("Greens", 28)`).
 
 # The break of 2017 and the return in 2019
 
@@ -1849,6 +1930,15 @@ wiped out decades of accumulated experience, and the group that returned in
 2019 was almost entirely new. One side effect: after having aged together with
 its long-serving members, the Green group is once again the youngest in the
 National Council.
+
+The same pattern of normalisation shows up in what the Greens did in
+parliament. In their early years, a small Green group spoke far above its
+weight, gave the longest speeches and stood out with topics which hardly
+anybody else raised. Over time, its speeches became as short as everybody
+else's, its agenda broadened towards security and justice, and in government it
+largely set aside the opposition's main instrument, the written question. What has remained is the emphasis on the
+environment - and, back in opposition since 2024, a group which again claims
+more of the floor than its size alone would suggest.
 
 As always, if you spot any errors or have suggestions, please do not hesitate
 to get in touch.
