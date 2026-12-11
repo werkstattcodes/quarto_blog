@@ -187,6 +187,49 @@ df_speeches_raw <- map(
   list_rbind()
 
 write_rds(df_speeches_raw, fs::path(dir_data, "df_speeches_raw.rds"))
+
+# start time and duration of every speech in every plenary meeting of the
+# National Council; available from the XIX. period (1994) on.
+# get_plenary_meetings() lists meetings from the XX. period on ...
+df_meetings_20 <- map(20:28, \(gp) get_plenary_meetings(
+  institution = "NR", legis_period = gp, meeting_and_activities = "meetings"
+)) |>
+  list_rbind() |>
+  distinct(legis_period, meeting_number, .keep_all = TRUE) |>
+  select(legis_period, meeting_number, date, meeting_url, meeting_title)
+
+# ... for the XIX. period, meeting numbers are probed and the date is taken
+# from the meeting's metadata
+df_meetings_19 <- map(1:80, \(nr) {
+  Sys.sleep(0.3)
+  tryCatch(
+    get_plenary_meeting_details(institution = "NR", legis_period = 19, meeting_number = nr) |>
+      transmute(legis_period = "19", meeting_number = as.character(nr), date, meeting_url, meeting_title),
+    error = \(e) NULL
+  )
+}) |>
+  list_rbind()
+
+df_plenary_meetings <- bind_rows(df_meetings_19, df_meetings_20)
+
+df_plenary_speakers <- map2(
+  df_plenary_meetings$legis_period, df_plenary_meetings$meeting_number,
+  \(gp, nr) {
+    Sys.sleep(0.3)
+    tryCatch(
+      get_plenary_meeting_details(institution = "NR", legis_period = gp,
+                                  meeting_number = nr, details_on = "speakers") |>
+        mutate(fetch_status = "ok"),
+      error = \(e) tibble(fetch_status = paste("error:", conditionMessage(e)))
+    ) |>
+      mutate(legis_period_num = gp, meeting_number = nr, .before = 1)
+  },
+  .progress = TRUE
+) |>
+  list_rbind()
+
+write_rds(df_plenary_meetings, fs::path(dir_data, "df_plenary_meetings.rds"))
+write_rds(df_plenary_speakers, fs::path(dir_data, "df_plenary_speakers.rds"), compress = "xz")
 write_rds(df_gp, fs::path(dir_data, "df_gp.rds"))
 write_rds(df_mps_raw, fs::path(dir_data, "df_mps_raw.rds"))
 write_rds(df_birth, fs::path(dir_data, "df_birth.rds"))
