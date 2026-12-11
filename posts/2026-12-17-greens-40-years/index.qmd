@@ -979,6 +979,17 @@ counterfactual the data cannot settle.
 
 # Who speaks the most?
 
+::: {.callout-note}
+## Speeches are only covered from 1994/1996 on
+
+The Parliament's structured records of plenary speeches do not reach back to
+the Greens' entry in 1986. The records of individual speeches start with the
+XX. legislative period (January 1996), the data on the duration of speeches
+with the XIX. period (November 1994). The first eight to nine years of the
+Greens in parliament are therefore not included in this section, and all
+figures on speeches refer to the period since 1994 or 1996 respectively.
+:::
+
 ```{r}
 #| code-summary: "Load and clean plenary speeches of Green MPs"
 df_speeches_raw <- read_rds(fs::path(dir_data, "df_speeches_raw.rds"))
@@ -1020,7 +1031,7 @@ fn_speaker <- \(rank_by, n = 1) slice_max(df_speakers |> filter(years >= 2), .da
 Parliamentary careers can also be measured by what MPs do in parliament. The
 most visible activity is speaking in plenary debates. The Parliament's records
 of speeches start with the XX. legislative period in 1996, which means that the
-first decade of the Greens in parliament is missing here.^[MPs who were already
+Greens' first nine years in parliament (1986-1996) are missing here.^[MPs who were already
 in parliament before 1996 - e.g. Peter Pilz, Andreas Wabl, Madeleine Petrovic or
 Terezija Stoisits - are therefore undercounted in terms of total speeches. Their
 speeches per year, however, are only calculated for their time in parliament
@@ -1050,7 +1061,7 @@ ggplot(df_speakers, aes(x = years, y = speeches)) +
   scale_y_continuous(labels = scales::label_number(big.mark = ",")) +
   coord_cartesian(xlim = c(0, 22), ylim = c(0, max(df_speakers$speeches) * 1.05), expand = FALSE) +
   labs(
-    title = "Karl Öllinger was the Greens' most prolific speaker",
+    title = "Since 1996, Karl Öllinger was the Greens' most prolific speaker",
     subtitle = paste(
       "Plenary speeches of Green MPs since 1996 (XX. legislative period) against their years as Green MP",
       "in this period. Each dot is one MP. Speeches as member of government are not counted.",
@@ -1063,7 +1074,7 @@ ggplot(df_speakers, aes(x = years, y = speeches)) +
 
 Since 1996, the `r nrow(df_speakers)` Green MPs gave
 `r scales::number(nrow(df_speeches), big.mark = ",")` speeches in the plenary of
-the National Council. The most prolific speaker by far was
+the National Council. The most prolific Green speaker of this period was
 `r fn_speaker("speeches")$name`, with
 `r scales::number(fn_speaker("speeches")$speeches, big.mark = ",")` speeches in
 `r round(fn_speaker("speeches")$years)` years - more than any other Green MP,
@@ -1084,7 +1095,9 @@ to keep -->
 The Parliament also records the start time and the duration of every speech in
 the plenary. These data are available from the XIX. legislative period (1994)
 on - two years earlier than the records of speeches used above - and they cover
-all speakers, which allows a comparison with the other parties.
+all speakers, which allows a comparison with the other parties. The Greens'
+first eight years in parliament (1986-1994), however, are not covered by these
+data either.
 
 ```{r}
 #| code-summary: "Load start time and duration of all plenary speeches"
@@ -1142,7 +1155,7 @@ ggplot(df_green_long, aes(x = minutes, y = label, fill = role)) +
   scale_fill_manual(values = c(`as MP` = col_greens, `as member of government` = "grey45")) +
   scale_x_continuous(labels = \(x) paste(x, "min"), expand = expansion(mult = c(0, 0.08))) +
   labs(
-    title = "The longest speeches by Greens in the plenary",
+    title = "The longest speeches by Greens in the plenary since 1994",
     subtitle = "Plenary speeches of the National Council since 1994 (XIX. legislative period). Text in bars: debate.",
     caption = "Data: Austrian Parliament via {ParlAT}. Analysis: Roland Schmidt | https://werk.statt.codes"
   ) +
