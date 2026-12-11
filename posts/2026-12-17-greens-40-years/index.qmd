@@ -560,6 +560,79 @@ the recovery was much faster than the first time. Since the 2019 group was
 largely re-elected in 2024, the Greens' MPs now bring along 5.6 years on average
 - more than those of the SPÖ.
 
+```{r}
+#| code-summary: "Graph: distribution of prior experience per party and legislative period"
+#| fig-height: 10
+#| fig-width: 9
+df_exp_dist <- df_mps_long |>
+  filter(party_s %in% vec_parties) |>
+  mutate(
+    party_s = factor(party_s, levels = vec_parties),
+    is_greens = party_s == "Greens",
+    gp_label = fct_reorder(paste0(gp_abbrev, ". period (", year(gp_start), ")"), gp)
+  )
+
+set.seed(2026)
+
+ggplot(df_exp_dist, aes(x = party_s, y = years_in_parliament, color = is_greens)) +
+  geom_jitter(width = 0.18, height = 0, size = 0.9, alpha = 0.55) +
+  geom_boxplot(fill = NA, outliers = FALSE, width = 0.62, linewidth = 0.4,
+               median.linewidth = 1.1, staplewidth = 0) +
+  facet_wrap(~gp_label, ncol = 4) +
+  scale_color_manual(values = c(`TRUE` = col_greens, `FALSE` = "grey40"), guide = "none") +
+  scale_x_discrete(drop = FALSE) +
+  scale_y_continuous(labels = \(x) paste(x, "yrs"), breaks = seq(0, 30, 10)) +
+  labs(
+    title = "How experienced were the MPs of each party?",
+    subtitle = paste(
+      "Prior years in the National Council of each MP on the first day of the legislative period (dots).",
+      "Boxes: median and interquartile range; whiskers: 1.5 x IQR. Experience counted since 1920.",
+      sep = "\n"
+    ),
+    caption = txt_caption
+  ) +
+  theme(panel.grid.major.y = element_line(color = "grey92"),
+        axis.text.x = element_text(size = rel(0.75)),
+        panel.spacing = unit(0.5, "cm"))
+```
+
+```{r}
+#| code-summary: "Key figures on the distribution of experience"
+df_exp_dist_summary <- df_exp_dist |>
+  summarise(
+    median = median(years_in_parliament),
+    q1 = quantile(years_in_parliament, 0.25),
+    q3 = quantile(years_in_parliament, 0.75),
+    max = max(years_in_parliament),
+    .by = c(gp, party_s)
+  )
+
+fn_dist <- \(party, period, var) df_exp_dist_summary[[var]][df_exp_dist_summary$party_s == party & df_exp_dist_summary$gp == period]
+
+max_greens <- max(df_exp_dist_summary$max[df_exp_dist_summary$party_s == "Greens"])
+max_big <- max(df_exp_dist_summary$max[df_exp_dist_summary$party_s %in% c("SPÖ", "ÖVP")])
+```
+
+Averages, however, hide how experience is distributed within a group. The graph
+above therefore shows every single MP. What stands out first is that SPÖ and ÖVP
+have a long tail of veterans in every period: MPs who had already sat in
+parliament for 15, 20 or even
+`r floor(max_big)` years. The Greens never had such a tail. The most
+experienced Green MP at the start of a period was Peter Pilz in 2013, with
+`r round(max_greens)` years.
+
+Up to 2002, the whole Green group stayed within a range of about a decade. From
+2006 on, the spread of experience in the Green group resembled that of the two
+big parties: in 2006, half of the Green MPs had between
+`r round(fn_dist("Greens", 23, "q1"), 1)` and
+`r round(fn_dist("Greens", 23, "q3"), 1)` years of experience. In 2019, the box
+collapses to zero, with only Werner Kogler far above the rest. And in 2024 it
+shrinks to a single line: median and both quartiles are at
+`r round(fn_dist("Greens", 28, "median"))` years, since almost the entire group
+had entered parliament together in 2019. The Greens are not the only party
+which experienced such a collapse, though. After the split of the BZÖ, the
+median FPÖ MP in 2006 and 2008 had no prior experience at all.
+
 
 # Who stays?
 
