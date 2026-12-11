@@ -23,12 +23,49 @@ knitr:
 
 # Just the results, please {.unnumbered}
 
-<!-- TODO: key graphs once the analysis is done -->
+- **Two fresh starts.** In 1986 all eight Green MPs were newcomers; in 2019,
+  after two years outside parliament, 23 of 26 were. Only Werner Kogler and
+  Sigrid Maurer returned from the group of 2017.
+- **Renewal in between was ordinary.** Leaving the founding period aside, 35 % of
+  Green MPs were newcomers at the start of a period - more than at SPÖ and ÖVP
+  (about 25 %), on par with the FPÖ.
+- **Experience lost and rebuilt.** It took the Greens two decades to catch up
+  with SPÖ and ÖVP in terms of parliamentary experience. The exit of 2017 wiped
+  this out; by 2024, the group had recovered.
+- **Careers.** 88 persons sat in parliament for the Greens; the median one
+  stayed 5.7 years. Peter Pilz had the longest Green career (23 years).
+- **Women.** In 1986, Freda Meissner-Blau was the only woman among eight Green
+  MPs. Since 1990, at least 44 % of Green MPs have been women.
+- **Age.** The Greens had the youngest group in 9 of their 11 periods in
+  parliament - and they are the youngest group again since 2019.
 
 # Context
 
-<!-- TODO: 1986, eight MPs, Freda Meissner-Blau; question: how does a
-parliamentary group change over four decades? -->
+On 17 December 1986, eight new MPs took their seats in Austria's National
+Council. Led by Freda Meissner-Blau, they were the first Green MPs in the
+history of the Second Republic - and the first new party to enter parliament
+in three decades. Their arrival was a small earthquake in a parliament that had been
+dominated by SPÖ and ÖVP for decades, with the FPÖ as the only other party.
+
+Forty years later, the Greens have long ceased to be the newcomers in the
+chamber. They have been in opposition and in government, they have produced a
+Federal President, they dropped out of parliament in 2017 and came back two
+years later. This anniversary seemed to me a good occasion to look at how the
+Green parliamentary group itself has changed over these four decades. Not in
+terms of policies or votes, but in terms of the people who make up the group:
+
+- How much experience did Green MPs bring along, and how much did the group
+  renew itself from one legislative period to the next?
+- Who stayed for a long time, and what did the exit in 2017 do to the group?
+- How did the share of women and the age of Green MPs develop - and are the
+  Greens still the young, female group they are often taken to be?
+
+Wherever it makes sense, I compare the Greens with the other four parties
+currently represented in the National Council. As always, the analysis is
+done in R, and all data are retrieved from the website of the Austrian
+Parliament with the help of {ParlAT}. If you are not interested in the
+technical details, simply skip the code chunks - the graphs and the text
+should be sufficient to follow the results.
 
 # Load packages
 
@@ -609,7 +646,7 @@ ggplot(df_plot_careers) +
 ```{r}
 #| code-summary: "Key figures on the careers of Green MPs"
 df_long_careers <- filter(df_green_careers, years_green > 10)
-date_exit_2017 <- gp25$gp_end
+date_exit_2017 <- df_gp$gp_end[df_gp$gp == 25] # last day of the XXV. period
 
 n_long <- nrow(df_long_careers)
 n_long_ended_2017 <- sum(df_long_careers$last_exit == date_exit_2017)
@@ -809,8 +846,122 @@ for by Werner Kogler alone.
 
 # Younger, more female, more dynamic?
 
-<!-- TODO: share of women and median age per party over time -->
+In 1986, the Greens were the youngest group in parliament, but not the most
+female one. How did this develop over the following decades? The graph below
+again compares the Greens with each of the other parties - this time with
+respect to the share of women and the median age of their MPs at the start of
+each legislative period.
+
+```{r}
+#| code-summary: "Graph: share of women and median age, Greens vs. each other party"
+#| fig-height: 6.5
+#| fig-width: 9
+df_profile <- df_party_gp |>
+  complete(nesting(gp, gp_start), party_s) |>
+  filter(!(party_s == "NEOS" & gp < 25)) |>
+  select(gp, gp_start, party_s, share_female, median_age) |>
+  pivot_longer(c(share_female, median_age), names_to = "metric") |>
+  mutate(metric = factor(metric, levels = c("share_female", "median_age"),
+                         labels = c("Share of women", "Median age")))
+
+df_profile_other <- df_profile |>
+  filter(party_s != "Greens") |>
+  mutate(panel = factor(party_s, levels = vec_parties[-1]))
+
+df_profile_greens <- df_profile |>
+  filter(party_s == "Greens") |>
+  select(-party_s) |>
+  cross_join(distinct(df_profile_other, panel))
+
+# a 50 % reference line only in the panels on women
+df_parity <- distinct(df_profile_other, panel) |>
+  mutate(metric = factor("Share of women", levels = levels(df_profile$metric)), value = 0.5)
+
+ggplot(mapping = aes(x = gp_start, y = value)) +
+  geom_hline(data = df_parity, aes(yintercept = value), linetype = "dashed", color = "grey70") +
+  geom_line(data = df_profile_other, aes(color = "party in panel"), linewidth = 0.7) +
+  geom_point(data = filter(df_profile_other, !is.na(value)), aes(color = "party in panel"), size = 1.4) +
+  geom_line(data = df_profile_greens, aes(color = "Greens"), linewidth = 1) +
+  geom_point(data = filter(df_profile_greens, !is.na(value)), aes(color = "Greens"), size = 1.7) +
+  facet_grid(metric ~ panel, scales = "free_y", switch = "y") +
+  scale_color_manual(values = c(Greens = col_greens, `party in panel` = "grey35"),
+                     breaks = c("Greens", "party in panel")) +
+  scale_x_date(breaks = as.Date(paste0(c(1990, 2005, 2020), "-01-01")), date_labels = "%Y") +
+  scale_y_continuous(labels = \(x) if_else(x <= 1, scales::percent(x, accuracy = 1), paste(x, "yrs"))) +
+  labs(
+    title = "Half of the Green MPs are women since 1990 - and the group is the youngest again since 2019",
+    subtitle = paste(
+      "MPs on the first day of each legislative period. Dashed line: 50 % women.",
+      "Age is based on the year of birth. The Greens were not in parliament 2017-2019.",
+      sep = "\n"
+    ),
+    caption = txt_caption
+  ) +
+  theme(strip.placement = "outside", panel.spacing = unit(0.5, "cm"),
+        strip.text.y.left = element_text(angle = 90, hjust = 0.5, face = "bold"))
+```
+
+```{r}
+#| code-summary: "Key figures on women and age"
+fn_value <- \(party, period, var) df_party_gp[[var]][df_party_gp$party_s == party & df_party_gp$gp == period]
+
+min_female_greens_since_18 <- df_party_gp |>
+  filter(party_s == "Greens", gp >= 18) |>
+  pull(share_female) |>
+  min()
+
+# periods in which the Greens had the lowest median age of all five parties
+df_youngest <- df_party_gp |>
+  filter(!is.na(median_age)) |>
+  mutate(rank_age = min_rank(median_age), .by = gp) |>
+  filter(party_s == "Greens")
+```
+
+The gender gap of 1986 was closed in one go. After the election of 1990, five
+of the ten Green MPs were women, and since then the share of women in the Green
+group has never fallen below
+`r scales::percent(min_female_greens_since_18, accuracy = 1)`. In
+`r sum(df_party_gp$share_female[df_party_gp$party_s == "Greens"] > 0.5)` periods,
+women were even in the majority. None of the other parties came close for a long
+time. The SPÖ reached its highest share only in 2019, with
+`r scales::percent(fn_value("SPÖ", 27, "share_female"), accuracy = 1)`; the ÖVP
+has been at around
+`r scales::percent(fn_value("ÖVP", 28, "share_female"), accuracy = 1)` since
+2019, while the FPÖ's group has hardly changed in this respect over four decades
+(`r scales::percent(fn_value("FPÖ", 28, "share_female"), accuracy = 1)` in 2024).
+NEOS, the youngest party in parliament, comes closest to the Greens today with
+`r scales::percent(fn_value("NEOS", 28, "share_female"), accuracy = 1)`.
+
+The picture for age is less clear-cut. In the first years, the Greens were by
+far the youngest group - in 1990, their median MP was just
+`r fn_value("Greens", 18, "median_age")` years old. But the group aged along with
+its long-serving members. By 2006, the median Green MP was
+`r fn_value("Greens", 23, "median_age")` years old, older than the median MP of
+the FPÖ (`r fn_value("FPÖ", 23, "median_age")`), and in 2013 NEOS entered
+parliament with an even younger group. It took the break of 2017 to rejuvenate
+the Greens: with a median age of `r fn_value("Greens", 27, "median_age")` in 2019
+and `r fn_value("Greens", 28, "median_age")` in 2024, the Greens are again the
+youngest group in the National Council. Overall, they had the youngest group in
+`r sum(df_youngest$rank_age == 1)` of the `r nrow(df_youngest)` periods in which
+they sat in parliament.^[Including one period in which they shared the lowest
+median age with another party.]
 
 # Conclusion
 
-<!-- TODO -->
+Forty years after they first entered the National Council, the Greens are in
+many respects an established parliamentary party. Their MPs stay about as long
+as those of the ÖVP, and by the late 2000s the group had accumulated about as
+much parliamentary experience as those of the two traditional big parties. In terms of renewal, the Greens have changed more of their MPs than
+SPÖ and ÖVP, but not more than the FPÖ.
+
+What sets the Greens apart are two things. First, their group has been made up
+of about half women since 1990 - a level the other parties have approached
+only recently, if at all. Second, the Greens had to start from scratch twice.
+In 1986, as a new party, this was to be expected. The exit of 2017, however,
+wiped out decades of accumulated experience, and the group that returned in
+2019 was almost entirely new. One side effect: after having aged together with
+its long-serving members, the Green group is once again the youngest in the
+National Council.
+
+As always, if you spot any errors or have suggestions, please do not hesitate
+to get in touch.
