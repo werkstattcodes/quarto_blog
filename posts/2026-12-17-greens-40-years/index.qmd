@@ -608,6 +608,87 @@ df_exp_dist_summary <- df_exp_dist |>
   )
 
 fn_dist <- \(party, period, var) df_exp_dist_summary[[var]][df_exp_dist_summary$party_s == party & df_exp_dist_summary$gp == period]
+```
+
+```{r}
+#| code-summary: "Graph: median and interquartile range of prior experience per party"
+#| fig-height: 6
+#| fig-width: 9
+# ParlAT's party colours; since NEOS and SPÖ are hard to tell apart, every line
+# is also labelled directly
+vec_party_colors <- get_party_colors(c("GRÜNE", "SPÖ", "ÖVP", "FPÖ", "NEOS")) |>
+  set_names(vec_parties)
+
+df_exp_iqr <- df_exp_dist_summary |>
+  left_join(distinct(df_gp, gp, gp_start), by = "gp") |>
+  # explicit NA rows break the Greens' line 2017-2019
+  complete(nesting(gp, gp_start), party_s) |>
+  filter(!(party_s == "NEOS" & gp < 25)) |>
+  mutate(is_greens = party_s == "Greens")
+
+df_exp_iqr_labels <- df_exp_iqr |>
+  filter(!is.na(median)) |>
+  slice_max(gp, by = party_s)
+
+pos_dodge <- position_dodge(width = 500)
+
+ggplot(df_exp_iqr, aes(x = gp_start, y = median, color = party_s, group = party_s)) +
+  geom_linerange(aes(ymin = q1, ymax = q3), position = pos_dodge, linewidth = 0.5, alpha = 0.6) +
+  geom_line(aes(linewidth = is_greens), position = pos_dodge) +
+  geom_point(aes(size = is_greens), position = pos_dodge) +
+  ggrepel::geom_text_repel(
+    data = df_exp_iqr_labels, aes(label = party_s),
+    position = position_nudge(x = 500), hjust = 0, direction = "y",
+    size = 3.2, fontface = "bold", segment.color = NA, seed = 1
+  ) +
+  scale_color_manual(values = vec_party_colors, guide = "none") +
+  scale_linewidth_manual(values = c(`TRUE` = 1.2, `FALSE` = 0.6), guide = "none") +
+  scale_size_manual(values = c(`TRUE` = 2.3, `FALSE` = 1.6), guide = "none") +
+  scale_x_date(breaks = df_gp$gp_start[df_gp$gp >= 17],
+               labels = \(x) year(x), expand = expansion(mult = c(0.02, 0.07))) +
+  scale_y_continuous(labels = \(x) paste(x, "yrs")) +
+  labs(
+    title = "Median experience of MPs per party",
+    subtitle = paste(
+      "Prior years in the National Council on the first day of each legislative period.",
+      "Dots: median; vertical bars: interquartile range (middle 50 % of MPs).",
+      sep = "\n"
+    ),
+    caption = txt_caption
+  ) +
+  theme(panel.grid.major.x = element_line(color = "grey95"),
+        axis.text.x = element_text(size = rel(0.75)))
+```
+
+<!-- TODO: keep either the graph above (all parties in one panel) or the one
+below (one panel per party), and decide whether the average-experience graph
+further up is still needed -->
+
+```{r}
+#| code-summary: "Graph: median and interquartile range of prior experience, one panel per party"
+#| fig-height: 4.5
+#| fig-width: 9
+df_exp_iqr |>
+  mutate(party_s = factor(party_s, levels = vec_parties)) |>
+  ggplot(aes(x = gp_start, y = median, color = party_s)) +
+  geom_linerange(aes(ymin = q1, ymax = q3), linewidth = 0.9, alpha = 0.45, na.rm = TRUE) +
+  geom_line(linewidth = 0.8, na.rm = TRUE) +
+  geom_point(size = 1.8, na.rm = TRUE) +
+  facet_wrap(~party_s, nrow = 1) +
+  scale_color_manual(values = vec_party_colors, guide = "none") +
+  scale_x_date(breaks = as.Date(paste0(c(1990, 2005, 2020), "-01-01")), date_labels = "%Y") +
+  scale_y_continuous(labels = \(x) paste(x, "yrs")) +
+  labs(
+    title = "Median experience of MPs per party",
+    subtitle = paste(
+      "Prior years in the National Council on the first day of each legislative period.",
+      "Dots: median; vertical bars: interquartile range (middle 50 % of MPs).",
+      sep = "\n"
+    ),
+    caption = txt_caption
+  ) +
+  theme(panel.grid.major.x = element_line(color = "grey95"),
+        panel.spacing = unit(0.4, "cm"))
 
 max_greens <- max(df_exp_dist_summary$max[df_exp_dist_summary$party_s == "Greens"])
 max_big <- max(df_exp_dist_summary$max[df_exp_dist_summary$party_s %in% c("SPÖ", "ÖVP")])
