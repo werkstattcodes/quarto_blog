@@ -120,6 +120,35 @@ plot_sitting_intensity(profile)
 Sitting days ran longer in July, and numbered sittings averaged more contributions. A typical July sitting day lasted `r rate(july_clock$median_hours)` hours, compared with `r rate(other_clock$median_hours)` in months other than July and December. December’s typical sitting day lasted `r rate(december_clock$median_hours)` hours. Both peaks still stand out once I divide the decisions by elapsed sitting time.
 
 ```{r}
+#| label: fig-sitting-speeches
+#| fig-height: 6.2
+#| fig-cap: "Sitting duration, speech length and speech frequency by month, 2004–2025."
+#| fig-alt: "Three panels show median sitting-day hours, median speech minutes and average contributions per numbered sitting. July and December have long days and relatively short speeches. November has the most contributions per sitting. August has very few sittings."
+plot_sitting_speeches(sittings$monthly)
+```
+
+August has usable data for just `r sittings$monthly$n_days[sittings$monthly$month == 8]` sitting days and `r sittings$monthly$n_sittings[sittings$monthly$month == 8]` speech registers.
+
+<details>
+<summary>View sitting duration and speech data by month</summary>
+
+```{r}
+#| label: tbl-sitting-speeches
+#| tbl-cap: "Monthly values and sample sizes for the sitting and speech figure."
+sittings$monthly |>
+  transmute(
+    Month = month.name[month], `Timed days` = n_days,
+    `Median hours per day` = rate(median_hours),
+    `Sittings with speech logs` = n_sittings,
+    `Median minutes per contribution` = rate(median_speech_minutes),
+    `Mean contributions per sitting` = number(mean_contributions)
+  ) |>
+  knitr::kable(align = c("l", rep("r", 5)))
+```
+
+</details>
+
+```{r}
 #| label: tbl-sitting-time
 #| tbl-cap: "Sitting duration and recorded speech activity, 2004–2025."
 sitting_comparison |>
