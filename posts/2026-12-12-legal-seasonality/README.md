@@ -18,11 +18,12 @@ quarto render posts/2026-12-12-legal-seasonality/index.qmd
 
 Analysis requires R, tidyverse and lubridate. The Quarto document also uses knitr and ragg. Refreshing the source data additionally uses httr2 and ParlAT. The snapshot was retrieved with ParlAT 0.1.0 at commit [8a9f8fe](https://github.com/werkstattcodes/ParlAT/tree/8a9f8fec43bc50b183b639d20ee68a13d05cf1e7) and analysed with R 4.6.2. The RDS snapshot records the exact package revision and retrieval time.
 
-To refresh the snapshot, run the two retrieval scripts from the post directory. They query public Parliament data and can take several minutes. Both keep resumable caches in `data/raw/`. Use an empty cache directory for a fresh pull of already downloaded records. Set `LEGAL_AS_OF` to an ISO date to advance the cutoff deliberately. The scripts cover XXII through XXVIII and should be updated when a new legislative period begins.
+To refresh the snapshot, run the three retrieval scripts from the post directory. They query public Parliament data and can take several minutes. They keep resumable caches in `data/raw/`. Use an empty cache directory for a fresh pull of already downloaded records. Set `LEGAL_AS_OF` to an ISO date to advance the cutoff deliberately. The scripts cover XXII through XXVIII and should be updated when a new legislative period begins.
 
 ```sh
 Rscript R/retrieve_data.R
 Rscript R/retrieve_evidence.R
+Rscript R/retrieve_sittings.R
 Rscript R/run_analysis.R
 ```
 
@@ -55,3 +56,20 @@ Multiple numbered sittings on the same date count as one sitting day. Days with 
 The month-window analysis groups June–July and November–December. The alternative window uses the last two ISO weeks with regular sittings in each band and counts every recorded sitting day within those selected week-and-month combinations. The annual work plans and published session dates would support a deeper audit of recess dates, especially in election years.
 
 Core budget legislation is identified by federal-budget keywords or explicit finance, budget framework and budget implementation act names. The broad definition also removes items tagged `Budget und Finanzen`. Neither changes the sitting calendar. Budget labels and multilingual or historical item descriptions can be incomplete. The main series starts in 2004 because the candidate data reconstruct 90 decisions in 2003, compared with 110 in Parliament’s published XXII-period statistics. The corresponding 2004, 2005 and 2006 tallies reconstruct the published within-term counts. The 2003 records stay in the data exports and in the XXII term comparison with a coverage flag. The sensitivity table reports what happens when 2003 is included and, separately, when the sample begins in 2007. [XXII-period statistics](https://www.parlament.gv.at/dokument/archiv/01ParlTransparent07-06.pdf#page=14) Origin is populated only where a direct reference or an audited linked document supports it. The draft makes no comparison by government or origin because coverage needs a separate linkage audit. It also leaves procedure times and package size for that next stage.
+
+## Sitting duration and plenary speeches
+
+`get_plenary_meeting_details()` returns opening and closing times. Its `details_on = "speakers"` view supplies the speech status, type and duration. The retrieval script batches the same official JSON requests and retains clock fields and anonymous speech records keyed by sitting, agenda segment and contribution number. A finished speech can contribute to the count even if it has no usable duration. The median uses positive recorded times.
+
+The extension covers regular and special Nationalrat sittings. The day-level calculation merges overlapping intervals, splits overnight sittings at local midnight and uses elapsed opening-to-closing hours. Those hours include breaks. Days with missing or unusable clocks for any eligible sitting are excluded from the time comparison. The clock span must be positive, at most 24 hours, and cover every sitting date named in the register. For example, the June 2025 budget sitting spans 16–18 June in the register while the opening and closing fields cover only 16–17 June. Its dates are excluded from the time comparison. [The June 2025 budget sitting](https://www.parlament.gv.at/gegenstand/XXVIII/NRSITZ/32) Speech contributions are grouped by the calendar month in which the numbered sitting opened. Speech counts include all completed entries in the debate register, including brief interventions and contributions by members of government.
+
+The primary comparison uses the available clock and speech records from 2004–2025. A sensitivity check uses the years in which usable clocks cover at least 95% of eligible dates and the debate register covers at least 95% of eligible numbered sittings. The coverage table gives these denominators for every year. The decision rate sums decisions and recorded hours on the same eligible dates before dividing. [Plenary open-data documentation](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/plenarsitzungen)
+
+| Table | Unit | Contents |
+| --- | --- | --- |
+| `floor_days.csv` | Calendar day with a regular or special sitting | Clock availability, elapsed hours and legislative decisions |
+| `sitting_duration.csv` | Numbered regular or special sitting | Local opening and closing times, elapsed hours and coverage flags |
+| `sitting_coverage.csv` | Calendar year | Coverage of opening and closing times and the speech register |
+| `sitting_speeches.csv` | Numbered sitting with a debate log | Counts of completed and timed contributions |
+| `speeches.csv` | Completed contribution | Sitting, debate segment, contribution number, type and recorded duration in seconds |
+| `sitting_monthly.csv`, `sitting_comparison.csv`, `sitting_high_coverage.csv` | Calendar month or seasonal group | Duration, decisions per hour, speech counts per sitting and median speech duration |

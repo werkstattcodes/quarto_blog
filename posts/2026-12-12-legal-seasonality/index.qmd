@@ -41,6 +41,15 @@ unmatched <- base$decisions - matched
 summer <- profile |> filter(month == 7)
 broad_budget <- results$sensitivity |> filter(sample == "Exclude budget and finance topic")
 coverage_2003 <- benchmark |> filter(unit == "Calendar year", id == 2003)
+sitting_comparison <- sittings$comparison
+december_clock <- filter(sitting_comparison, group == "December")
+july_clock <- filter(sitting_comparison, group == "July")
+other_clock <- filter(sitting_comparison, group == "Other months")
+per_hour <- scales::label_number(accuracy = 0.01)
+timing_years <- str_c(sittings$years, collapse = ", ")
+timing_coverage <- summarise(sittings$coverage, across(-year, sum))
+strict_december <- filter(sittings$high_coverage, group == "December")
+strict_other <- filter(sittings$high_coverage, group == "Other months")
 ```
 
 The Nationalrat met on 9, 10 and 11 December 2026 for its last scheduled run of regular sittings that year. The agenda included gambling reform, a tax package and changes to military and civilian service. In the decision records, I count `r number(december_days)` federal legislative decisions across those three dates. How much of that workload was peculiar to December 2026, and how much was part of the Nationalrat’s annual rhythm? [Parliament’s preview of the December sittings](https://www.parlament.gv.at/aktuelles/news/Das-passiert-bis-11.-Dezember-im-Parlament)
@@ -78,6 +87,32 @@ Pooling all complete years, December accounted for **`r pct(base$december_pooled
 #| fig-alt: "Two aligned monthly bar charts compare how often the Nationalrat sits with how many legislative decisions are adopted per sitting day."
 plot_sitting_intensity(profile)
 ```
+
+### Longer sittings or more decisions per hour?
+
+Sitting days ran longer in July, and numbered sittings averaged more contributions. A typical July sitting day lasted `r rate(july_clock$median_hours)` hours, compared with `r rate(other_clock$median_hours)` in months other than July and December. December’s typical sitting day lasted `r rate(december_clock$median_hours)` hours. Both peaks still stand out once I divide the decisions by elapsed sitting time.
+
+```{r}
+#| label: tbl-sitting-time
+#| tbl-cap: "Sitting duration and recorded speech activity, 2004–2025."
+sitting_comparison |>
+  transmute(
+    Month = group, `Timed days` = n_days,
+    `Median hours per day` = rate(median_hours),
+    `Decisions per hour` = per_hour(decisions_per_hour),
+    `Mean contributions per sitting` = number(mean_contributions),
+    `Median minutes per contribution` = rate(median_speech_minutes)
+  ) |>
+  knitr::kable(align = c("l", rep("r", 5)))
+```
+
+December averaged `r number(december_clock$mean_contributions)` completed contributions per sitting, compared with `r number(other_clock$mean_contributions)` in months outside July and December. The median contribution was `r rate(december_clock$median_speech_minutes)` minutes in December and `r rate(other_clock$median_speech_minutes)` in those other months. These are contributions from the entire plenary agenda, including brief interventions, so the figures describe the mix of floor activity across sittings.
+
+Opening and closing times were usable for `r number(timing_coverage$days_with_hours)` of `r number(timing_coverage$days_with_floor_sitting)` days with regular or special sittings. Speech logs covered `r number(timing_coverage$sittings_with_debate_log)` of `r number(timing_coverage$floor_sittings)` numbered sittings. I split overnight sittings at midnight and use elapsed opening-to-closing time, including breaks. A clock record must cover every date named in the sitting title. The speech figures group contributions by the opening month of the numbered sitting. [Parliament’s documentation for plenary sittings](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/plenarsitzungen)
+
+The December rate remains higher in the `r length(sittings$years)` years with at least 95% coverage for both clocks and speech registers (`r timing_years`). The gap narrows to `r per_hour(strict_december$decisions_per_hour)` versus `r per_hour(strict_other$decisions_per_hour)` decisions per hour, and December’s longer sitting days and higher speech counts disappear in that subset. The estimates for duration and speech frequency are sensitive to which years we use.
+
+### The last sitting weeks before the breaks
 
 The dates of the last sittings before a break vary from year to year. As a second check, I took the last two ISO weeks with a regular sitting in June–July and in November–December of each complete year. The table counts recorded sitting days within those weeks and the corresponding month bands. This uses the sitting calendar to choose the windows, independently of the volume of decisions. Parliament’s ordinary session follows a September-to-July schedule. Christmas is a break in the sitting calendar within that session. [Parliament’s explanation of the session calendar](https://www.parlament.gv.at/verstehen/nationalrat/aufgaben/index.html)
 

@@ -3,12 +3,17 @@ suppressPackageStartupMessages(library(tidyverse))
 source("R/clean_data.R")
 source("R/analyse.R")
 source("R/plots.R")
+source("R/sitting_analysis.R")
 
 snapshot <- readRDS("data/raw/parliament.rds")
 evidence <- readRDS("data/raw/vote-evidence.rds")
 stopifnot(identical(attr(evidence, "snapshot_retrieved_at"), snapshot$retrieved_at))
 tables <- build_tables(snapshot, evidence)
 results <- analyse_seasonality(tables, snapshot)
+sitting_details <- readRDS("data/raw/sitting-details.rds")
+stopifnot(identical(sitting_details$snapshot_retrieved_at, snapshot$retrieved_at))
+sittings <- build_sitting_analysis(tables$meetings, tables$day_activity, sitting_details,
+                                   results$first_year, results$last_year)
 
 benchmark <- tribble(
   ~unit, ~id, ~published, ~source,
@@ -39,6 +44,16 @@ if (sys.nframe() == 0L) {
   exports <- c(
     tables[c("meetings", "meeting_activity")],
     results[map_lgl(results, is.data.frame)],
+    list(
+      floor_days = sittings$floor_days,
+      sitting_duration = sittings$floor_sittings,
+      sitting_coverage = sittings$coverage,
+      sitting_comparison = sittings$comparison,
+      sitting_high_coverage = sittings$high_coverage,
+      sitting_monthly = sittings$monthly,
+      sitting_speeches = sittings$by_sitting,
+      speeches = sittings$contributions
+    ),
     list(benchmark = benchmark, decision_audit = select(tables$decisions, item_id, title, item_url, decision_kind,
                                  date_list, date_stage, date_heading, vote_date, date_adopted, date_source,
                                  item_description, n_meetings))
