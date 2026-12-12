@@ -3,7 +3,7 @@
 # structured data on speeches.
 #
 # The records are scanned PDFs with an OCR text layer; the text is extracted with
-# `pdftotext` (poppler). Each speech starts with a line such as
+# `pdftools::pdf_text(raw = TRUE)`. Each speech starts with a line such as
 #   12.58
 #   Abgeordneter Dr. Pilz (Grüne): Herr Präsident! ...
 # The duration is the time between this stamp and the next one.

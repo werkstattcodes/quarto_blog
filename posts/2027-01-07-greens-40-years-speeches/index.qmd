@@ -154,7 +154,7 @@ df_spells <- fn_prepare_spells(df_mps_raw)
 #| eval: false
 
 # speeches of Green MPs 1986-1994 (XVII. and XVIII. period) from the scanned
-# stenographic records; see _R/old_transcripts.R. Requires `pdftotext` (poppler).
+# stenographic records; see _R/old_transcripts.R
 source(fs::path(dir_post, "_R", "old_transcripts.R"))
 
 # XIX. period only for checking the procedure against the structured data
@@ -179,10 +179,12 @@ fn_pdf_to_text <- function(url, gp, meeting_nr) {
   f_pdf <- tempfile(fileext = ".pdf")
   Sys.sleep(0.5)
   download.file(url, f_pdf, quiet = TRUE, mode = "wb")
-  # raw mode (no -layout) reads the two columns one after the other;
-  # pdftools::pdf_text() keeps the physical layout and puts lines of both columns
-  # side by side, which breaks the parsing
-  system2("pdftotext", c("-enc", "UTF-8", shQuote(f_pdf), shQuote(f_txt)))
+  # raw = TRUE keeps the text in the order of the content stream, which reads
+  # the two columns one after the other; the default (physical layout) puts
+  # lines of both columns side by side, which breaks the parsing
+  pdftools::pdf_text(f_pdf, raw = TRUE) |>
+    str_flatten("\n") |>
+    write_file(f_txt)
   unlink(f_pdf)
   invisible(f_txt)
 }
@@ -324,7 +326,7 @@ write_rds(df_items, fs::path(dir_data, "df_items.rds"), compress = "xz")
 %%| fig-width: 6.5
 %%| fig-cap: "From the raw data to the results on speeches"
 flowchart TD
-  T1["<b>get_transcripts()</b><br/>links to the scanned records<br/>1986-1994"] --> T2["<b>pdftotext</b><br/>text of each record"]
+  T1["<b>get_transcripts()</b><br/>links to the scanned records<br/>1986-1994"] --> T2["<b>pdftools::pdf_text()</b><br/>text of each record"]
   T2 --> T3["<b>fn_parse_sitting()</b><br/>speeches, start times, durations"]
   T3 --> T4["<b>fn_match_greens()</b><br/>Green speeches matched to MPs"]
   P1["<b>get_plenary_meetings()</b><br/><b>get_plenary_meeting_details()</b><br/>every speech since 1994"] --> P2["party of the MP<br/>on the day of the speech"]
