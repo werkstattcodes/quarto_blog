@@ -31,6 +31,22 @@ compare_sitting_groups <- function(days_sample, speech_sample, timed_speeches) {
     arrange(match(group, c("July", "December", "Other months")))
 }
 
+summarise_sitting_calendar <- function(days, sittings, timed_speeches, keys) {
+  full_join(
+    summarise(days, n_days = n(), median_hours = median(floor_hours),
+              decisions_per_hour = sum(n_legislative_decisions) / sum(floor_hours),
+              .by = all_of(keys)),
+    summarise(sittings, n_sittings = n(), mean_contributions = mean(n_contributions),
+              .by = all_of(keys)),
+    by = keys, relationship = "one-to-one"
+  ) |>
+    left_join(
+      summarise(timed_speeches, median_speech_minutes = median(duration_seconds) / 60,
+                .by = all_of(keys)),
+      by = keys, relationship = "one-to-one"
+    )
+}
+
 build_sitting_analysis <- function(meetings, day_activity, activity, first_year, last_year) {
   floor_sittings <- meetings |>
     filter(between(year, first_year, last_year), meeting_type %in% c("S", "SO")) |>
@@ -124,17 +140,12 @@ build_sitting_analysis <- function(meetings, day_activity, activity, first_year,
   days_sample <- filter(floor_days, has_hours)
   timed_speeches <- filter(speeches, !is.na(duration_seconds))
 
-  monthly <- full_join(
-    summarise(days_sample, n_days = n(), median_hours = median(floor_hours),
-              decisions_per_hour = sum(n_legislative_decisions) / sum(floor_hours), .by = month),
-    summarise(by_sitting, n_sittings = n(), mean_contributions = mean(n_contributions),
-              .by = month),
-    by = "month", relationship = "one-to-one"
-  ) |>
-    left_join(summarise(timed_speeches, median_speech_minutes = median(duration_seconds) / 60,
-                        .by = month),
-              by = "month", relationship = "one-to-one") |>
+  monthly <- summarise_sitting_calendar(days_sample, by_sitting, timed_speeches, "month") |>
     arrange(month)
+  year_month <- summarise_sitting_calendar(
+    days_sample, by_sitting, timed_speeches, c("year", "month")
+  ) |>
+    arrange(month, year)
 
   comparison <- compare_sitting_groups(days_sample, by_sitting, timed_speeches)
   high_coverage <- compare_sitting_groups(
@@ -148,6 +159,6 @@ build_sitting_analysis <- function(meetings, day_activity, activity, first_year,
        floor_days = floor_days,
        floor_sittings = select(floor_sittings, meeting_url, legis_period, meeting_number, date,
                                meeting_type, start, end, elapsed_hours, title_covered, has_clock, has_debate_log),
-       contributions = speeches, by_sitting = by_sitting, monthly = monthly,
+       contributions = speeches, by_sitting = by_sitting, monthly = monthly, year_month = year_month,
        comparison = comparison, high_coverage = high_coverage)
 }

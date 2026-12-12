@@ -52,6 +52,7 @@ if (sys.nframe() == 0L) {
       sitting_comparison = sittings$comparison,
       sitting_high_coverage = sittings$high_coverage,
       sitting_monthly = sittings$monthly,
+      sitting_year_month = sittings$year_month,
       sitting_speeches = sittings$by_sitting,
       speeches = sittings$contributions
     ),

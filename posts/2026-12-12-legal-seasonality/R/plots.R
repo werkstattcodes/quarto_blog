@@ -69,13 +69,13 @@ plot_sitting_intensity <- function(profile) {
     theme(strip.text = element_text(hjust = 0, face = "bold"))
 }
 
-plot_sitting_speeches <- function(monthly) {
+plot_sitting_speeches <- function(year_month) {
   measures <- c(
     median_hours = "Median hours per sitting day",
     median_speech_minutes = "Median minutes per spoken contribution",
     mean_contributions = "Mean spoken contributions per numbered sitting"
   )
-  monthly |>
+  year_month |>
     mutate(rush_period = case_when(
       month %in% 6:7 ~ "June–July",
       month %in% 11:12 ~ "November–December",
@@ -83,13 +83,16 @@ plot_sitting_speeches <- function(monthly) {
     )) |>
     pivot_longer(all_of(names(measures)), names_to = "measure") |>
     mutate(measure = factor(measure, levels = names(measures), labels = unname(measures))) |>
-    ggplot(aes(month, value, fill = rush_period)) +
-    geom_col(width = .73, na.rm = TRUE) +
+    ggplot(aes(month, value, group = month)) +
+    geom_boxplot(aes(fill = rush_period), width = .56, alpha = .35, linewidth = .45,
+                 outlier.shape = NA, na.rm = TRUE) +
+    geom_point(position = position_jitter(width = .16, height = 0, seed = 42),
+               colour = "#18334B", alpha = .7, size = 1.5, na.rm = TRUE) +
     facet_wrap(vars(measure), ncol = 1, scales = "free_y") +
     month_axis +
-    scale_y_continuous(expand = expansion(mult = c(0, .08))) +
+    scale_y_continuous(expand = expansion(mult = .08)) +
     scale_fill_manual(values = plot_colours, guide = "none") +
-    labs(x = NULL, y = NULL) +
+    labs(x = NULL, y = NULL, caption = "Each dot represents one year for that calendar month.") +
     seasonality_theme() +
     theme(strip.text = element_text(hjust = 0, face = "bold"))
 }

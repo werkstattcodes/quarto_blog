@@ -122,28 +122,30 @@ Sitting days ran longer in July, and numbered sittings averaged more contributio
 ```{r}
 #| label: fig-sitting-speeches
 #| fig-height: 6.2
-#| fig-cap: "Sitting duration, speech length and speech frequency by month, 2004–2025."
-#| fig-alt: "Three panels show median sitting-day hours, median speech minutes and average contributions per numbered sitting. July and December have long days and relatively short speeches. November has the most contributions per sitting. August has very few sittings."
-plot_sitting_speeches(sittings$monthly)
+#| fig-cap: "Sitting duration, speech length and speech frequency by month across individual years, 2004–2025."
+#| fig-alt: "Three panels show monthly boxplots of year-level sitting hours, speech duration and speech counts. Each dot is one year’s value for that month. The accompanying table gives the values and sample sizes."
+plot_sitting_speeches(sittings$year_month)
 ```
 
-August has usable data for just `r sittings$monthly$n_days[sittings$monthly$month == 8]` sitting days and `r sittings$monthly$n_sittings[sittings$monthly$month == 8]` speech registers.
+The boxes give each year equal weight. Each box spans the middle half of the yearly values, and the whiskers reach the furthest observations within 1.5 interquartile ranges of the quartiles. The table gives the observed values and their sample sizes.
+
+Across the full period, August has usable data for just `r sittings$monthly$n_days[sittings$monthly$month == 8]` sitting days and `r sittings$monthly$n_sittings[sittings$monthly$month == 8]` speech registers.
 
 <details>
-<summary>View sitting duration and speech data by month</summary>
+<summary>View the underlying sitting and speech values by month and year</summary>
 
 ```{r}
 #| label: tbl-sitting-speeches
-#| tbl-cap: "Monthly values and sample sizes for the sitting and speech figure."
-sittings$monthly |>
+#| tbl-cap: "One row per month and year with recorded sitting time or speech activity."
+sittings$year_month |>
   transmute(
-    Month = month.name[month], `Timed days` = n_days,
+    Month = month.name[month], Year = year, `Timed days` = n_days,
     `Median hours per day` = rate(median_hours),
     `Sittings with speech logs` = n_sittings,
     `Median minutes per contribution` = rate(median_speech_minutes),
     `Mean contributions per sitting` = number(mean_contributions)
   ) |>
-  knitr::kable(align = c("l", rep("r", 5)))
+  knitr::kable(align = c("l", rep("r", 6)))
 ```
 
 </details>

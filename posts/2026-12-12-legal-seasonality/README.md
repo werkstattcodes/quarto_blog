@@ -73,4 +73,5 @@ The primary comparison uses the available clock and speech records from 2004–2
 | `clock_coverage_by_month.csv` | Calendar month | Eligible and timed sitting days across the full sample |
 | `sitting_speeches.csv` | Numbered sitting with a debate log | Counts of completed and timed contributions |
 | `speeches.csv` | Completed contribution | Sitting, debate segment, contribution number, type and recorded duration in seconds |
+| `sitting_year_month.csv` | Year and calendar month | Year-level values and sample sizes for the boxplots. Each point represents one year-month with usable data for the measure. |
 | `sitting_monthly.csv`, `sitting_comparison.csv`, `sitting_high_coverage.csv` | Calendar month or seasonal group | Duration, decisions per hour, speech counts per sitting and median speech duration |
