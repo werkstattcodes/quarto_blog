@@ -1,0 +1,57 @@
+# Legal Seasonality
+
+This Quarto draft studies the timing of federal legislative decisions in Austria’s Nationalrat. The main comparison uses complete calendar years from 2004 to 2025. The snapshot closes on 12 December 2026, so the current legislative period and calendar year have partial coverage. December 2026 supplies the opening example but contributes no observations to the complete-year comparison.
+
+## Reproduce the analysis
+
+From the post directory, run the analysis against the bundled, compact API snapshots. It writes the tidy tables and audit exports to `data/derived/`.
+
+```sh
+Rscript R/run_analysis.R
+```
+
+From the blog repository root, render the draft with Quarto.
+
+```sh
+quarto render posts/2026-12-12-legal-seasonality/index.qmd
+```
+
+Analysis requires R, tidyverse and lubridate. The Quarto document also uses knitr and ragg. Refreshing the source data additionally uses httr2 and ParlAT. The snapshot was retrieved with ParlAT 0.1.0 at commit [8a9f8fe](https://github.com/werkstattcodes/ParlAT/tree/8a9f8fec43bc50b183b639d20ee68a13d05cf1e7) and analysed with R 4.6.2. The RDS snapshot records the exact package revision and retrieval time.
+
+To refresh the snapshot, run the two retrieval scripts from the post directory. They query public Parliament data and can take several minutes. Both keep resumable caches in `data/raw/`. Use an empty cache directory for a fresh pull of already downloaded records. Set `LEGAL_AS_OF` to an ISO date to advance the cutoff deliberately. The scripts cover XXII through XXVIII and should be updated when a new legislative period begins.
+
+```sh
+Rscript R/retrieve_data.R
+Rscript R/retrieve_evidence.R
+Rscript R/run_analysis.R
+```
+
+## Source records and unit
+
+- `ParlAT::get_items(institution = "NR", legis_period = gp, item = "BNR", type_doc = "BNR")` retrieves candidate Nationalrat decisions by term. The Parliament documents coverage from XXII. The query returned no decision records for XXI. The broader `item = "BNR"` filter also returned other resolution types. Inspect `type_doc`, `item_url`, `date`, `subject`, `topics` and `keywords` before using them. [Parliament’s decision dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/beschluesse)
+- `ParlAT::get_item_details(url, votes = FALSE)` was used to inspect decision detail records. The retrieval script batches requests to the same official JSON endpoint and stores the decision description, stage dates and linked dossiers. The linked-document pass checks years with older metadata and records with missing or conflicting fields. It follows a committee report’s primary item where available. To use a linked third-reading date, the source must cite the exact BNR identifier and yield a unique successful third-reading date. [Parliament’s explanation of the Nationalrat stage](https://www.parlament.gv.at/verstehen/gesetzgebung/weg-eines-gesetzes/nationalrat)
+- `ParlAT::get_plenary_meetings(institution = "NR", legis_period = gp, meeting_and_activities = "meetings")` supplies the term, sitting number, opening date, title, type and URL. It returns numbered regular, special and follow-on sittings, as well as occasional unnumbered archival supplements. The supplements are excluded. Explicit continuation dates in the sitting titles also count as occupied dates. [Parliament’s plenary dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/plenarsitzungen)
+- `ParlAT::get_legis_periods(legis_period = 22:28)` supplies the term boundaries. Nationalrat election years come from the Interior Ministry. The calendar-year summary gives each year equal weight. The term summary uses all observed dates within each term. [Interior Ministry election archive](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html)
+
+The unit is one unique `GP/BNR/number` for federal legislation adopted by the Nationalrat. The document code alone includes international treaties and agreements. Inclusion uses a successful third reading or explicit legislative wording in the source metadata. An explicitly identified *Beharrungsbeschluss* is a repeat vote and is excluded. One omnibus package counts once. The sample can include measures that later encountered a Bundesrat objection.
+
+For the adoption date, the code prefers a linked successful vote. Otherwise it uses the decision heading or the Nationalrat stage, giving priority to a date supported by the sitting calendar when the two disagree. A dossier list date is the last fallback. For example, [148/BNR in XXII](https://www.parlament.gv.at/gegenstand/XXII/BNR/148) lists 2 February 2004 in its timeline, while the [linked report](https://www.parlament.gv.at/gegenstand/XXII/I/348) records a successful third reading on 29 January. The audit table retains the competing dates and the chosen source. The raw decision and plenary data are from the Austrian Parliament under CC BY 4.0. [Open-data terms](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz)
+
+## Data outputs and denominators
+
+| Table | Unit | Contents |
+| --- | --- | --- |
+| `legislation.csv` | One adopted legislative decision | ID, source URL, term, title, calendar and ISO dates, linked meeting when identifiable, topic, partial origin, and seasonal and budget flags |
+| `meetings.csv` | One numbered plenary sitting | Opening date, term, meeting number, type, title and source URL |
+| `meeting_activity.csv` | One numbered plenary sitting | Linked decisions and a decision count marked missing when decisions could fall in more than one meeting on the same date |
+| `day_activity.csv` | One calendar date with a sitting or eligible decision | Numbered sittings on the date, recorded-sitting flag, decision count, and calendar and year flags |
+| `monthly.csv`, `weekly.csv` | One calendar month or Monday-start ISO week | Output, output matched to a sitting date, number of sitting days and output per sitting day, including weeks and months with no decisions |
+| `monthly_profile.csv`, `period_monthly.csv`, `period_profile.csv` | One month, term-month, or term | Complete-year monthly cycle, within-term shares and sitting-day rates |
+| `sensitivity.csv`, `recess_window.csv`, `recess_weeks.csv`, `busiest_days.csv` | Analytical summaries | Budget, election, early COVID and early-coverage checks, final regular sitting weeks and the ten busiest days |
+| `decision_audit.csv`, `benchmark.csv` | Candidate BNR record or published count | Classification, competing dates and date-match status, plus comparisons with selected published Nationalrat counts |
+
+Multiple numbered sittings on the same date count as one sitting day. Days with a recorded sitting and zero qualifying decisions stay in the denominator. The calendar counts include unmatched decisions. The rate numerator uses only decisions matched to recorded sitting days. Missing sitting numbers on days with multiple sittings preserve uncertainty about attribution by meeting without affecting daily totals. Weekly dates pair ISO week number with ISO week-year. The first and last weeks can be partial.
+
+The month-window analysis groups June–July and November–December. The alternative window uses the last two ISO weeks with regular sittings in each band and counts every recorded sitting day within those selected week-and-month combinations. The annual work plans and published session dates would support a deeper audit of recess dates, especially in election years.
+
+Core budget legislation is identified by federal-budget keywords or explicit finance, budget framework and budget implementation act names. The broad definition also removes items tagged `Budget und Finanzen`. Neither changes the sitting calendar. Budget labels and multilingual or historical item descriptions can be incomplete. The main series starts in 2004 because the candidate data reconstruct 90 decisions in 2003, compared with 110 in Parliament’s published XXII-period statistics. The corresponding 2004, 2005 and 2006 tallies reconstruct the published within-term counts. The 2003 records stay in the data exports and in the XXII term comparison with a coverage flag. The sensitivity table reports what happens when 2003 is included and, separately, when the sample begins in 2007. [XXII-period statistics](https://www.parlament.gv.at/dokument/archiv/01ParlTransparent07-06.pdf#page=14) Origin is populated only where a direct reference or an audited linked document supports it. The draft makes no comparison by government or origin because coverage needs a separate linkage audit. It also leaves procedure times and package size for that next stage.
