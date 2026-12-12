@@ -8,7 +8,8 @@ source("R/clean_data.R")
 snapshot <- readRDS("data/raw/parliament.rds")
 initial <- build_tables(snapshot)$decisions
 related <- initial |>
-  filter(legis_period <= 24L | is.na(item_description) | is.na(n_meetings) |
+  # Even a populated description can be truncated or use unfamiliar legal wording.
+  filter(legis_period <= 24L | decision_kind == "Other or unclassified BNR" | is.na(n_meetings) |
            (!is.na(date_heading) & !is.na(date_stage) & date_heading != date_stage)) |>
   transmute(item_id, ref_path = map(references, ~ unique(.x$url))) |>
   unnest_longer(ref_path) |>

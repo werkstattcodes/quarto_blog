@@ -111,6 +111,10 @@ build_sitting_analysis <- function(meetings, day_activity, activity, first_year,
     mutate(sittings_with_debate_log = coalesce(sittings_with_debate_log, 0L)) |>
     arrange(year)
 
+  clock_coverage_by_month <- floor_days |>
+    summarise(eligible_days = n(), timed_days = sum(has_hours), .by = c(month, month_label)) |>
+    arrange(month)
+
   # Repeat the comparison in years where both measures cover at least 95%
   # of the eligible sitting days and numbered floor sittings, respectively.
   years <- coverage |>
@@ -140,7 +144,8 @@ build_sitting_analysis <- function(meetings, day_activity, activity, first_year,
   stopifnot(length(years) > 0L,
             all(c("July", "December", "Other months") %in% comparison$group),
             !anyDuplicated(select(speeches, meeting_url, debate_id, speech_nr)))
-  list(years = years, coverage = coverage, floor_days = floor_days,
+  list(years = years, coverage = coverage, clock_coverage_by_month = clock_coverage_by_month,
+       floor_days = floor_days,
        floor_sittings = select(floor_sittings, meeting_url, legis_period, meeting_number, date,
                                meeting_type, start, end, elapsed_hours, title_covered, has_clock, has_debate_log),
        contributions = speeches, by_sitting = by_sitting, monthly = monthly,

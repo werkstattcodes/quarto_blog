@@ -48,6 +48,7 @@ if (sys.nframe() == 0L) {
       floor_days = sittings$floor_days,
       sitting_duration = sittings$floor_sittings,
       sitting_coverage = sittings$coverage,
+      clock_coverage_by_month = sittings$clock_coverage_by_month,
       sitting_comparison = sittings$comparison,
       sitting_high_coverage = sittings$high_coverage,
       sitting_monthly = sittings$monthly,

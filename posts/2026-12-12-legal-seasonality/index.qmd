@@ -48,6 +48,9 @@ other_clock <- filter(sitting_comparison, group == "Other months")
 per_hour <- scales::label_number(accuracy = 0.01)
 timing_years <- str_c(sittings$years, collapse = ", ")
 timing_coverage <- summarise(sittings$coverage, across(-year, sum))
+timing_elections <- sum(sittings$years %in% election_years)
+main_years <- seq.int(results$first_year, results$last_year)
+november_clocks <- filter(sittings$clock_coverage_by_month, month == 11)
 strict_december <- filter(sittings$high_coverage, group == "December")
 strict_other <- filter(sittings$high_coverage, group == "Other months")
 ```
@@ -72,9 +75,33 @@ July and December each accounted for about a fifth of the decisions in a typical
 #| label: fig-heatmap
 #| fig-height: 6.7
 #| fig-cap: "Monthly shares within individual years. Darker cells indicate more of that year’s legislative output."
-#| fig-alt: "Heatmap with one row per year and one column per month. Nationalrat election years and 2020–2021 are marked."
+#| fig-alt: "The heatmap shows repeated peaks in July and December. The table below gives monthly shares for each year and flags election and early COVID years."
 plot_monthly_heatmap(results$monthly)
 ```
+
+<details>
+<summary>View monthly decision shares by year</summary>
+
+```{r}
+#| label: tbl-heatmap-data
+#| results: asis
+heatmap_data <- results$monthly |>
+  filter(full_year) |>
+  mutate(
+    year_label = str_c(year, if_else(election_year, " (election)", ""),
+                       if_else(covid_2020_2021, " (early COVID)", "")),
+    month_label = factor(month_label, levels = month.abb),
+    share = pct(share_annual)
+  ) |>
+  select(Year = year_label, month_label, share) |>
+  pivot_wider(names_from = month_label, values_from = share, names_sort = TRUE)
+
+cat('<div class="table-responsive" tabindex="0" role="region" aria-label="Monthly decision shares by year">\n')
+print(knitr::kable(heatmap_data, format = "html", caption = "Share of each year’s decisions by month."))
+cat("</div>\n")
+```
+
+</details>
 
 ## More sitting days or busier sitting days?
 
@@ -108,9 +135,25 @@ sitting_comparison |>
 
 December averaged `r number(december_clock$mean_contributions)` completed contributions per sitting, compared with `r number(other_clock$mean_contributions)` in months outside July and December. The median contribution was `r rate(december_clock$median_speech_minutes)` minutes in December and `r rate(other_clock$median_speech_minutes)` in those other months. These are contributions from the entire plenary agenda, including brief interventions, so the figures describe the mix of floor activity across sittings.
 
-Opening and closing times were usable for `r number(timing_coverage$days_with_hours)` of `r number(timing_coverage$days_with_floor_sitting)` days with regular or special sittings. Speech logs covered `r number(timing_coverage$sittings_with_debate_log)` of `r number(timing_coverage$floor_sittings)` numbered sittings. I split overnight sittings at midnight and use elapsed opening-to-closing time, including breaks. A clock record must cover every date named in the sitting title. The speech figures group contributions by the opening month of the numbered sitting. [Parliament’s documentation for plenary sittings](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/plenarsitzungen)
+Opening and closing times were usable for `r number(timing_coverage$days_with_hours)` of `r number(timing_coverage$days_with_floor_sitting)` days with regular or special sittings. Coverage was lowest in November, at `r november_clocks$timed_days` of `r november_clocks$eligible_days` days. Speech logs covered `r number(timing_coverage$sittings_with_debate_log)` of `r number(timing_coverage$floor_sittings)` numbered sittings. I split overnight sittings at midnight and use elapsed opening-to-closing time, including breaks. A clock record must cover every date named in the sitting title. The speech figures group contributions by the opening month of the numbered sitting. [Parliament’s documentation for plenary sittings](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/plenarsitzungen)
 
-The December rate remains higher in the `r length(sittings$years)` years with at least 95% coverage for both clocks and speech registers (`r timing_years`). The gap narrows to `r per_hour(strict_december$decisions_per_hour)` versus `r per_hour(strict_other$decisions_per_hour)` decisions per hour, and December’s longer sitting days and higher speech counts disappear in that subset. The estimates for duration and speech frequency are sensitive to which years we use.
+The December rate remains higher in the `r length(sittings$years)` years with at least 95% coverage for both clocks and speech registers (`r timing_years`). Election years account for `r timing_elections` of those `r length(sittings$years)` years and `r sum(main_years %in% election_years)` of `r length(main_years)` years in the full sample. The gap narrows to `r per_hour(strict_december$decisions_per_hour)` versus `r per_hour(strict_other$decisions_per_hour)` decisions per hour, and December’s longer sitting days and higher speech counts disappear in that subset. The estimates for duration and speech frequency are sensitive to which years we use.
+
+<details>
+<summary>View sitting-clock coverage by month</summary>
+
+```{r}
+#| label: tbl-clock-coverage
+#| tbl-cap: "Days with usable opening and closing times among days with regular or special sittings."
+sittings$clock_coverage_by_month |>
+  transmute(
+    Month = month.name[month], `Eligible days` = eligible_days, `Timed days` = timed_days,
+    Coverage = pct(timed_days / eligible_days)
+  ) |>
+  knitr::kable(align = c("l", rep("r", 3)))
+```
+
+</details>
 
 ### The last sitting weeks before the breaks
 
@@ -152,9 +195,30 @@ The June–July and November–December shares vary across legislative periods. 
 #| label: fig-legislative-periods
 #| fig-height: 4
 #| fig-cap: "June–July and November–December shares by Nationalrat legislative period."
-#| fig-alt: "A dot plot shows summer and year-end shares for each legislative period. The current period is marked as ongoing."
+#| fig-alt: "The relative weight of summer and year-end decisions varies by legislative period. The table below gives both shares and flags partial coverage."
 plot_periods(results$period_profile)
 ```
+
+<details>
+<summary>View decision shares by legislative period</summary>
+
+```{r}
+#| label: tbl-period-data
+#| tbl-cap: "Share of each legislative period’s observed decisions in the two seasonal windows."
+results$period_profile |>
+  transmute(
+    `Legislative period` = as.character(as.roman(legis_period)),
+    `June–July` = pct(june_july), `November–December` = pct(nov_dec),
+    Coverage = case_when(
+      ongoing ~ "Ongoing at cutoff",
+      legis_period == 22L ~ "Undercoverage in 2003",
+      TRUE ~ "Completed period"
+    )
+  ) |>
+  knitr::kable(align = c("l", "r", "r", "l"))
+```
+
+</details>
 
 ## Budget legislation, elections and COVID
 
@@ -175,9 +239,9 @@ December still averaged `r rate(broad_budget$december_rate)` decisions per sitti
 
 ## What counts as a legislative decision?
 
-One observation is one unique Nationalrat `BNR` dossier for an adopted federal or federal constitutional law. A package counts once even if it amends several statutes. The wider `BNR` filter also picks up other parliamentary decisions. Even the narrower `BNR` document type includes treaty approvals and federal–state agreements, so I identify legislative dossiers using the official decision description and available linked vote records, and exclude repeat votes explicitly labelled *Beharrungsbeschluss*. The unit is Nationalrat adoption. Promulgation and the final outcome after Bundesrat involvement are separate events. [Parliament’s decision dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/beschluesse) · [The legislative procedure in the Nationalrat](https://www.parlament.gv.at/verstehen/gesetzgebung/weg-eines-gesetzes/nationalrat)
+One observation is one unique Nationalrat `BNR` dossier for an adopted federal or federal constitutional law. A package counts once even if it amends several statutes. The wider `BNR` filter also picks up other parliamentary decisions. Even the narrower `BNR` document type includes treaty approvals and federal–state agreements, so I use the official decision description and check unresolved records against linked votes. I exclude repeat votes explicitly labelled *Beharrungsbeschluss*. The unit is Nationalrat adoption. Promulgation and the final outcome after Bundesrat involvement are separate events. [Parliament’s decision dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/beschluesse) · [The legislative procedure in the Nationalrat](https://www.parlament.gv.at/verstehen/gesetzgebung/weg-eines-gesetzes/nationalrat)
 
-The open-data decision series starts in the XXII legislative period. For 2003, the reconstructed series contains `r coverage_2003$reconstructed` decisions against `r coverage_2003$published` in Parliament’s published tally. The main figures therefore use January `r results$first_year` through December `r results$last_year`. The later counts I checked were within two decisions of Parliament’s published totals. [The XXII-period tally](https://www.parlament.gv.at/dokument/archiv/01ParlTransparent07-06.pdf#page=14)
+The open-data decision series starts in the XXII legislative period. For 2003, the reconstructed series contains `r coverage_2003$reconstructed` decisions against `r coverage_2003$published` in Parliament’s published tally. The main figures therefore use January `r results$first_year` through December `r results$last_year`. The other five benchmark counts match Parliament’s published totals, including 140 decisions in 2024 and 108 in 2025. [The XXII-period tally](https://www.parlament.gv.at/dokument/archiv/01ParlTransparent07-06.pdf#page=14)
 
 The December 2026 opening example uses data through `r format(snapshot$as_of, "%d %B %Y")`. When available, a linked successful third-reading date takes precedence. Otherwise I use the date in the decision heading or the Nationalrat stage, checking the dates against the sitting calendar. The records include multi-day sittings, and some historical dossiers use the filing date as the Nationalrat stage date. `r if (unmatched == 0L) "Every decision in the main sample matched a recorded sitting date in its legislative period." else str_c(number(unmatched), " decisions in the main sample have no matching sitting date. They contribute to monthly output and are excluded from sitting-day rates.")` [Parliament’s plenary dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/plenarsitzungen)
 
