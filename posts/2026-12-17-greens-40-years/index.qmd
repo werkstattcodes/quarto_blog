@@ -167,6 +167,12 @@ flowchart TD
   D --> S5(["Younger, more female?<br/>share of women, median age"])
 ```
 
+::: {.callout-note collapse="true" appearance="minimal"}
+## The flowchart as text
+
+Flowchart. `get_legis_periods()` provides the legislative periods and `get_mps()` all mandate spells since 1920, which are combined into mandate spells per MP. Together with the year of birth from each MP's page, they yield the MPs on the first day of each period since 1986 with their prior experience. This table feeds the sections on 1986, on renewal, and on women and age; the mandate spells feed the sections on careers and on the break of 2017.
+:::
+
 The analysis rests on three pieces of data:
 
 1. the start and end dates of all legislative periods (`get_legis_periods()`),
@@ -354,6 +360,7 @@ experience in the National Council on average, those of the ÖVP
 
 ```{r}
 #| label: plot-age-1986
+#| fig-alt: "Dot plot of the age of every MP on 17 December 1986, one row per party (SPÖ, ÖVP, FPÖ, Greens), with a vertical line at each party's median age. Dark dots are women, light dots men. The eight Green MPs, all named, have the lowest median age; Freda Meissner-Blau is the only woman among them."
 #| code-summary: "Graph: age of MPs at the start of the XVII. legislative period"
 #| fig-height: 5
 #| fig-width: 8
@@ -464,6 +471,7 @@ currently represented in the National Council.
 
 ```{r}
 #| label: plot-status
+#| fig-alt: "Stacked bar charts, one panel per party (Greens, SPÖ, ÖVP, FPÖ, NEOS), showing for each legislative period since 1986 the shares of newcomers, returnees and remainers among the MPs on the first day. The Greens consist almost entirely of newcomers in 1986 and 2019 and of no newcomers in 2024. In the other parties, remainers make up most of the group in almost every period, except the FPÖ in 2006 and NEOS in 2013."
 #| code-summary: "Graph: newcomers, returnees and remainers per party"
 #| fig-height: 9
 #| fig-width: 8
@@ -578,6 +586,7 @@ of Green MPs with those of each of the other parties.
 
 ```{r}
 #| label: plot-experience-mean
+#| fig-alt: "Line charts in four panels, each comparing the Greens with one other party (SPÖ, ÖVP, FPÖ, NEOS): average prior years in the National Council of the MPs on the first day of each legislative period. The Greens' line starts at zero in 1986, reaches the level of SPÖ and ÖVP between 2006 and 2013, falls to below one year in 2019 and rises again by 2024. It is interrupted from 2017 to 2019, when the Greens were not in parliament."
 #| code-summary: "Graph: average prior experience, Greens vs. each other party"
 #| fig-height: 6
 #| fig-width: 8
@@ -638,6 +647,7 @@ largely re-elected in 2024, the Greens' MPs now bring along
 
 ```{r}
 #| label: plot-experience-dist
+#| fig-alt: "Small multiples, one panel per legislative period since 1986, each with one dot per MP for their prior years in the National Council and a box plot per party. SPÖ and ÖVP have long tails of MPs with 15 to more than 30 years of experience. The Greens stay within about a decade, collapse to zero in 2019 except for Werner Kogler, and shrink to a single line in 2024."
 #| code-summary: "Graph: distribution of prior experience per party and legislative period"
 #| fig-height: 10
 #| fig-width: 9
@@ -719,6 +729,7 @@ to SPÖ and ÖVP - easier to follow over time.
 
 ```{r}
 #| label: plot-experience-median
+#| fig-alt: "Line chart with one line per party, labelled at its end: median prior years in the National Council of the MPs on the first day of each legislative period since 1986, with vertical bars for the interquartile range. The Greens' median rises until 2013, falls to zero in 2019 and rises again by 2024; the FPÖ's median falls to zero in 2006 and 2008."
 #| code-summary: "Graph: median and interquartile range of prior experience per party"
 #| warning: false
 #| fig-height: 6
@@ -770,6 +781,7 @@ further up is still needed -->
 
 ```{r}
 #| label: plot-experience-median-facets
+#| fig-alt: "Line charts, one panel per party (Greens, SPÖ, ÖVP, FPÖ, NEOS): median prior years in the National Council of the MPs on the first day of each legislative period since 1986, with vertical bars for the interquartile range. The Greens' median rises until 2013, falls to zero in 2019 and rises again by 2024; the FPÖ's median falls to zero in 2006 and 2008."
 #| code-summary: "Graph: median and interquartile range of prior experience, one panel per party"
 #| fig-height: 4.5
 #| fig-width: 9
@@ -831,6 +843,7 @@ date they first entered parliament.
 
 ```{r}
 #| label: plot-careers
+#| fig-alt: "Timeline from 1986 to today with one horizontal line for each person who sat in the National Council for the Greens, ordered by first entry. New lines start in waves at elections; careers of more than ten years are named, the longest being Peter Pilz's. A shaded band marks 2017 to 2019, when there were no Green MPs: most lines end at its start, and a large new wave begins in 2019."
 #| code-summary: "Graph: careers of all Green MPs"
 #| fig-height: 11
 #| fig-width: 8
@@ -1022,6 +1035,7 @@ df_break <- bind_rows(df_greens_25, df_greens_27) |>
 
 ```{r}
 #| label: plot-break
+#| fig-alt: "Alluvial diagram with three columns for the XXV. (2013-2017), XXVI. (2017-2019) and XXVII. (2019-2024) legislative periods, showing where the Green MPs of 2013-2017 and the Green MPs of 2019 were in each period. Most of the 2013-2017 MPs left parliament, three moved to the Liste Pilz, and only two returned as Green MPs in 2019. Almost all Green MPs of 2019 were newcomers."
 #| code-summary: "Graph: from the XXV. to the XXVII. legislative period"
 #| warning: false
 #| fig-height: 6
@@ -1117,6 +1131,7 @@ each legislative period.
 
 ```{r}
 #| label: plot-women-age
+#| fig-alt: "Line charts in two rows: share of women (top) and median age (bottom) of the MPs on the first day of each legislative period, each panel comparing the Greens with one other party (SPÖ, ÖVP, FPÖ, NEOS). A dashed line marks 50 % women. The Greens' share of women jumps from one in eight in 1986 to about half from 1990 on, above the other parties for most of the time. Their median age is the lowest at first, rises until the mid-2000s and drops again from 2019."
 #| code-summary: "Graph: share of women and median age, Greens vs. each other party"
 #| fig-height: 6.5
 #| fig-width: 9
@@ -1195,6 +1210,7 @@ txt_female_subtitle <- "Share of women among the MPs on the first day of each le
 
 ```{r}
 #| label: plot-age
+#| fig-alt: "Line chart with one line per party, labelled at its end: median age of the MPs on the first day of each legislative period since 1986, with vertical bars for the interquartile range. The Greens start as the youngest group, age until the mid-2000s and are the youngest group again from 2019 on."
 #| code-summary: "Graph: median age per party (one panel)"
 #| warning: false
 #| fig-height: 6
@@ -1205,6 +1221,7 @@ fn_plot_party_metric(df_age_iqr, "Median age of MPs per party", txt_age_subtitle
 
 ```{r}
 #| label: plot-age-facets
+#| fig-alt: "Line charts, one panel per party (Greens, SPÖ, ÖVP, FPÖ, NEOS): median age of the MPs on the first day of each legislative period since 1986, with vertical bars for the interquartile range. The Greens start as the youngest group, age until the mid-2000s and are the youngest group again from 2019 on."
 #| code-summary: "Graph: median age per party (one panel per party)"
 #| fig-height: 4.5
 #| fig-width: 9
@@ -1214,6 +1231,7 @@ fn_plot_party_metric(df_age_iqr, "Median age of MPs per party", txt_age_subtitle
 
 ```{r}
 #| label: plot-women
+#| fig-alt: "Line chart with one line per party, labelled at its end: share of women among the MPs on the first day of each legislative period since 1986. The Greens' line jumps to about half in 1990 and stays there; the other parties rise more slowly. The ÖVP has the lowest share until 1996, the FPÖ from 1999 on."
 #| code-summary: "Graph: share of women per party (one panel)"
 #| warning: false
 #| fig-height: 6
@@ -1224,6 +1242,7 @@ fn_plot_party_metric(df_female, "Share of women among MPs per party", txt_female
 
 ```{r}
 #| label: plot-women-facets
+#| fig-alt: "Line charts, one panel per party (Greens, SPÖ, ÖVP, FPÖ, NEOS): share of women among the MPs on the first day of each legislative period since 1986. The Greens' share jumps to about half in 1990 and stays there; the other parties rise more slowly. The ÖVP has the lowest share until 1996, the FPÖ from 1999 on."
 #| code-summary: "Graph: share of women per party (one panel per party)"
 #| fig-height: 4.5
 #| fig-width: 9

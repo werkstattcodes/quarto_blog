@@ -31,12 +31,16 @@ rx_any_speaker <- paste0(
   "Vizekanzler(in)?|Berichterstatter(in)?)\\b[^:\\n]{0,90}(\\n[^:\\n]{1,50})?:"
 )
 
-# question time is not a debate (and not included in the later structured data)
-rx_qt_start <- "(gelangen|kommen)( nun| jetzt)? zur Fragestunde"
+# question time is not a debate (and not included in the later structured data).
+# Words may be hyphenated or broken across lines ("gelan-\ngen", "Frage-\nstunde").
+rx_fs <- "Frage(-\\s*)?stunde"
+rx_qt_start <- paste0("(gelangen|gelan-\\s*gen|kommen)(\\s+nun|\\s+jetzt)?\\s+zur\\s+", rx_fs)
 rx_qt_end <- paste(
-  "Fragestunde ist (somit |damit )?beendet",
-  "(damit|somit) ist die Fragestunde beendet",
-  "Fragestunde beendet",
+  paste0(rx_fs, "\\s+ist\\s+(somit\\s+|damit\\s+|daher\\s+|nunmehr\\s+)?beendet"),
+  paste0("(damit|somit)\\s+ist\\s+die\\s+", rx_fs, "\\s+beendet"),
+  paste0(rx_fs, "\\s+beendet"),
+  paste0("Minuten\\s+der\\s+", rx_fs, "\\s+sind\\s+abgelau"),
+  paste0("beende\\s+(jetzt\\s+|nun\\s+)?die\\s+(erste\\s+|zweite\\s+)?", rx_fs),
   sep = "|"
 )
 
@@ -54,26 +58,28 @@ fn_parse_sitting <- function(file) {
   spk_val <- str_match_all(txt, rx_speaker)[[1]]
   if (nrow(spk_loc) == 0) return(tibble())
 
-  # span of question time: from its announcement to "... beendet"; without that
+  # spans of question time (a sitting can have more than one): from the
+  # announcement to "... beendet" before the next announcement; without that
   # phrase, up to the next stamp; without a later stamp, to the end of the text
-  qt_start <- str_locate(txt, rx_qt_start)[1, "start"]
-  qt_end <- NA_integer_
-  if (!is.na(qt_start)) {
-    qt_end <- qt_start + str_locate(str_sub(txt, qt_start), rx_qt_end)[1, "end"]
-    if (is.na(qt_end)) {
-      qt_end <- df_stamps$pos_start[df_stamps$pos_start > qt_start][1]
-    }
-    if (is.na(qt_end)) {
-      qt_end <- str_length(txt)
-    }
-  }
+  qt_start <- str_locate_all(txt, rx_qt_start)[[1]][, "start"]
+  qt_end_phrase <- str_locate_all(txt, rx_qt_end)[[1]][, "end"]
+  qt_end <- map_dbl(seq_along(qt_start), \(i) {
+    s <- qt_start[i]
+    next_start <- c(qt_start[-seq_len(i)], Inf)[1]
+    c(
+      qt_end_phrase[qt_end_phrase > s & qt_end_phrase < next_start],
+      df_stamps$pos_start[df_stamps$pos_start > s],
+      str_length(txt)
+    )[1]
+  })
+  in_question_time <- \(p) any(p > qt_start & p < qt_end)
 
   tibble(
     pos = spk_loc[, "start"],
     name_raw = str_squish(spk_val[, 3]),
     party_raw = str_squish(spk_val[, 4])
   ) |>
-    filter(is.na(qt_start) | pos < qt_start | pos > qt_end) |>
+    filter(!map_lgl(pos, in_question_time)) |>
     mutate(
       # start: a stamp right before the speaker line
       start_min = map_dbl(pos, \(p) {

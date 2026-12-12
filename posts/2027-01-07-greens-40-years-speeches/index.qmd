@@ -60,7 +60,8 @@ and age. This post looks at what they did in parliament.
   Until 2013, though, Green MPs gave the longest speeches in almost every period.
 - **Above their weight.** In the 1990s, the Greens' share of speaking time was
   two to three and a half times their share of seats. In government, the gap
-  almost disappeared; back in opposition, it is back.
+  narrowed further - partly because Green ministers, whose speeches are not
+  counted, took over part of the floor. Back in opposition, it has widened again.
 - **Agenda.** Environment and energy remained the Greens' trademark. Former
   niche topics such as disability faded, while security and justice gained
   weight.
@@ -337,6 +338,12 @@ flowchart TD
   P2 --> R2(["How long do they speak?<br/>length of speeches, speaking time vs. seats"])
 ```
 
+::: {.callout-note collapse="true" appearance="minimal"}
+## The flowchart as text
+
+Flowchart with two sources. For 1986-1994, `get_transcripts()` provides links to the scanned records, `pdftools::pdf_text()` extracts their text, `fn_parse_sitting()` finds speeches, start times and durations, and `fn_match_greens()` matches them to Green MPs. Since 1994, `get_plenary_meetings()` and `get_plenary_meeting_details()` provide every speech, and the mandate spells from `get_mps()` give the party of the MP on the day of the speech. Both sources combine into all speeches of Green MPs since 1986, used for who speaks the most; the structured data alone are used for the length of speeches and for speaking time versus seats.
+:::
+
 ::: {.callout-note}
 ## Two sources for speeches
 
@@ -432,6 +439,7 @@ and speeches for other lists are not counted.
 
 ```{r}
 #| label: plot-speeches
+#| fig-alt: "Scatter plot with one dot per Green MP: years as Green MP on the horizontal axis, plenary speeches since 1986 on the vertical axis, with dashed reference lines for 20 and 40 speeches per year. The most active speakers are named; Karl Öllinger has the most speeches, more than 1,000."
 #| code-summary: "Graph: speeches of Green MPs"
 #| fig-height: 6.5
 #| fig-width: 8
@@ -493,6 +501,7 @@ cover the period since 1994.
 
 ```{r}
 #| label: plot-longest-speeches
+#| fig-alt: "Horizontal bar chart of the 15 longest plenary speeches by Greens since 1994, each labelled with speaker, date and debate. The three longest were given by Health Minister Rudolf Anschober as member of government in 2020 and 2021; all others were given by Green MPs in the mid-1990s."
 #| code-summary: "Graph: the longest speeches by Greens"
 #| fig-height: 6.5
 #| fig-width: 9
@@ -554,6 +563,7 @@ df_green_speeches |>
 
 ```{r}
 #| label: plot-speech-length
+#| fig-alt: "Line charts, one panel per party (Greens, SPÖ, ÖVP, FPÖ, NEOS): median length of MPs' speeches per legislative period since 1994, with vertical bars for the interquartile range. The median falls considerably in all parties; the Greens' median is the highest of all parties until 2013 and drops to about four minutes in 2019."
 #| code-summary: "Graph: length of MPs' speeches per party"
 #| fig-height: 4.5
 #| fig-width: 9
@@ -597,6 +607,7 @@ of the other parties.
 
 ```{r}
 #| label: plot-speaking-time
+#| fig-alt: "Line charts, one panel per party (Greens, SPÖ, ÖVP, FPÖ, NEOS), comparing each party's share of all MPs' speaking time (solid line) with its share of seats (dashed line) per legislative period since 1994. The Greens' speaking time lies far above their share of seats in the 1990s and comes much closer to it in 2019, when they were in government. For SPÖ and ÖVP, speaking time lies mostly below their share of seats."
 #| code-summary: "Graph: share of speaking time vs. share of seats"
 #| fig-height: 4.5
 #| fig-width: 9
@@ -655,6 +666,23 @@ range_ratio_big <- df_time_ratio |>
   pull(ratio) |>
   range() |>
   round(1)
+
+# in government, part of the Greens' floor time went to Green members of
+# government, whose speeches are not counted above
+df_gov_time <- filter(df_speech_time, gp == gp_government, government, !is.na(minutes))
+df_mp_time_gov <- filter(df_mp_speech_time, gp == gp_government, !is.na(minutes))
+
+min_greens_gov <- sum(df_gov_time$minutes[df_gov_time$party_code %in% "G"])
+min_greens_mps <- sum(df_mp_time_gov$minutes[df_mp_time_gov$party_s == "Greens"])
+share_seats_gov <- fn_lookup(df_time_ratio, "share of seats",
+                             party_s == "Greens", gp == gp_government)
+
+# share of the speaking time of all MPs and members of government, relative to seats
+ratio_greens_incl_gov <- round(
+  (min_greens_mps + min_greens_gov) /
+    (sum(df_mp_time_gov$minutes) + sum(df_gov_time$minutes)) / share_seats_gov,
+  1
+)
 ```
 
 Small groups get more than their share of the floor. Speaking time in the
@@ -669,8 +697,15 @@ in 1996, `r fn_ratio("Greens", 20)` times. SPÖ and ÖVP, by contrast, spoke les
 than their share of seats in almost every period (between
 `r range_ratio_big[1]` and `r range_ratio_big[2]` times).
 Over the years, the Greens' advantage shrank as their group grew, and it
-almost disappeared when they joined the government: in 2019, the ratio was
-`r fn_ratio("Greens", 27)`. Back in opposition since 2024, the Greens are again
+narrowed further when they joined the government: in 2019, the ratio was
+`r fn_ratio("Greens", 27)`.^[This is partly a matter of definition, since
+speeches by members of government are not counted. In the XXVII. period, Green
+members of government spoke for
+`r scales::number(min_greens_gov, big.mark = ",")` minutes in the plenary,
+compared with `r scales::number(min_greens_mps, big.mark = ",")` minutes by Green
+MPs. If the speaking time of the members of government of all parties is
+included, the Greens' share of the speaking time was
+`r ratio_greens_incl_gov` times their share of seats.] Back in opposition since 2024, the Greens are again
 speaking well above their weight (`r fn_ratio("Greens", 28)`).
 
 # What did the Greens put on the agenda?
@@ -686,6 +721,12 @@ flowchart TD
   T --> S(["share of items per theme<br/>Greens vs. all other groups"])
   K --> Y(["most typical keywords<br/>of the Greens per period"])
 ```
+
+::: {.callout-note collapse="true" appearance="minimal"}
+## The flowchart as text
+
+Flowchart. `get_items()` provides written questions, motions and resolution motions since 1996, which are counted per period, split into items of the Greens alone and joint items. The Parliament's keywords of each item are grouped into themes with regular expressions, giving the share of items per theme for the Greens and for all other groups. The keywords also give the most typical keywords of the Greens per period.
+:::
 
 <!-- TODO: three graphs on the Greens' agenda (items per period, themes over
 time, typical keywords); decide which to keep -->
@@ -793,6 +834,7 @@ fn_theme <- \(theme_name, period, is_greens = TRUE) {
 
 ```{r}
 #| label: plot-items
+#| fig-alt: "Stacked bar chart of the written questions and motions put forward by Green MPs per legislative period since 1996, split into written questions, motions by the Greens alone and joint motions. In opposition, written questions make up most items, with the highest total in 2008. In the XXVII. period (2019), when the Greens were in government, the bar is the lowest of all periods and consists mainly of joint motions."
 #| code-summary: "Graph: items put forward by the Greens per legislative period"
 #| fig-height: 5
 #| fig-width: 8
@@ -832,6 +874,7 @@ ggplot(df_green_items, aes(x = period, y = n, fill = kind)) +
 
 ```{r}
 #| label: plot-themes
+#| fig-alt: "Small multiples, one panel per theme (15 themes), each showing per legislative period since 1996 the share of items touching the theme, for the Greens and for all other groups. Environment and energy stays clearly higher among the Greens throughout. People with disabilities, transport and agriculture are higher among the Greens in the early periods and converge later; security and justice rises among the Greens to the level of the other groups."
 #| code-summary: "Graph: themes of the items, Greens vs. other groups"
 #| fig-height: 9
 #| fig-width: 9
@@ -979,8 +1022,8 @@ short as everybody else's - although this reflects a change in the plenary as a
 whole rather than in the Greens. The group's agenda broadened towards topics
 such as security and justice, and in government the Greens largely set aside
 the opposition's main instrument, the written question. Their large advantage
-in speaking time shrank as their group grew, and almost vanished while they
-were in government.
+in speaking time shrank as their group grew, and narrowed further while they
+were in government, when part of the floor went to Green ministers instead.
 
 What has remained is the emphasis on the environment - and, back in opposition
 since 2024, a group which again claims more of the floor than its size alone
@@ -1010,8 +1053,14 @@ stopifnot(
   "1990s: speaking time 2 to 3.5 times seat share" = all(between(
     df_time_ratio$ratio[df_time_ratio$party_s == "Greens" & df_time_ratio$gp %in% 19:21], 2, 3.5
   )),
-  "in government, the gap almost disappeared" = fn_ratio("Greens", gp_government) < 1.5,
-  "back in opposition, the gap is back" = fn_ratio("Greens", 28) > 1.5,
+  "in government, the gap narrowed further, also with ministers counted" = all(
+    fn_ratio("Greens", gp_government) < min(df_time_ratio$ratio[
+      df_time_ratio$party_s == "Greens" & df_time_ratio$gp %in% 19:25
+    ]),
+    ratio_greens_incl_gov < 1.5
+  ),
+  "back in opposition, the gap widened again" =
+    fn_ratio("Greens", 28) > fn_ratio("Greens", gp_government),
   "271 written questions in government" = n_questions_government == 271,
   "well over a thousand questions in opposition" = n_questions_opposition[1] > 1000
 )
