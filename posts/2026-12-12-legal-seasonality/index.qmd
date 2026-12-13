@@ -9,6 +9,7 @@ categories:
   - parliament
   - ParlAT
 draft: true
+mermaid-format: png
 execute:
   freeze: false
   echo: false
@@ -56,6 +57,35 @@ strict_other <- filter(sittings$high_coverage, group == "Other months")
 ```
 
 The Nationalrat met on 9, 10 and 11 December 2026 for its last scheduled run of regular sittings that year. The agenda included gambling reform, a tax package and changes to military and civilian service. In the decision records, I count `r number(december_days)` federal legislative decisions across those three dates. How much of that workload was peculiar to December 2026, and how much was part of the Nationalrat’s annual rhythm? [Parliament’s preview of the December sittings](https://www.parlament.gv.at/aktuelles/news/Das-passiert-bis-11.-Dezember-im-Parlament)
+
+## From Parliament’s records to the figures
+
+```{mermaid}
+%%| label: fig-workflow
+%%| echo: false
+%%| fig-width: 6.5
+%%| fig-cap: "From ParlAT and Parliament’s open data to the figures."
+%%{init: {"flowchart": {"diagramPadding": 32}}}%%
+flowchart TD
+  P["<b>get_legis_periods()</b><br/>Term boundaries"] --> A
+  I["<b>get_items()</b><br/>Nationalrat decision records (BNR)"] --> D["<b>Decision and vote-history JSON</b><br/>Identify federal laws and verify adoption dates"]
+  M["<b>get_plenary_meetings()</b><br/>Nationalrat plenary sittings"] --> J
+  D --> J["Match legislative decisions<br/>to sitting dates within each term"]
+  M --> T["<b>Sitting-detail JSON</b><br/>Opening and closing times, speech register"]
+  J --> A["Summarise decisions by month and term<br/>and count decisions per sitting day"]
+  J --> H["Split elapsed hours at midnight<br/>Group speeches by the sitting’s opening month"]
+  T --> H
+  A --> G(["Annual cycle and heatmap<br/>Sitting intensity and term comparison"])
+  H --> S(["Sitting-duration and speech boxplots<br/>and decisions per hour"])
+```
+
+::: {.callout-note collapse="true" appearance="minimal"}
+## The flowchart as text
+
+`get_items()` lists Nationalrat decision records, `get_plenary_meetings()` supplies the sitting calendar, and `get_legis_periods()` gives the term boundaries. I inspected the detail records with `get_item_details()` and `get_plenary_meeting_details()`. The retrieval scripts batch requests to the same Parliament JSON endpoints to identify federal laws, check conflicting adoption dates, and extract sitting times and speeches.
+
+Matching laws to sitting dates gives the monthly cycle, the heatmap, the decisions-per-sitting-day figure, and the comparison across legislative periods. The sitting times and speech records give the duration and speech boxplots and, combined with the decision counts, the decisions-per-hour comparison.
+:::
 
 ## The legislative year
 
