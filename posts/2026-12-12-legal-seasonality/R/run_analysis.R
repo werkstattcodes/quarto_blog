@@ -15,6 +15,18 @@ stopifnot(identical(sitting_details$snapshot_retrieved_at, snapshot$retrieved_at
 sittings <- build_sitting_analysis(tables$meetings, tables$day_activity, sitting_details,
                                    results$first_year, results$last_year)
 
+# Apply the same rules to 2026 while keeping it outside the historical summaries.
+current_records <- build_sitting_records(tables$meetings, tables$day_activity,
+                                         sitting_details, 2026L, 2026L)
+current_months <- summarise_sitting_calendar(
+  filter(current_records$floor_days, has_hours, date <= snapshot$as_of),
+  current_records$by_sitting,
+  filter(current_records$speeches, !is.na(duration_seconds)),
+  c("year", "month")
+)
+sitting_plot_data <- bind_rows(filter(sittings$year_month, year < 2026), current_months) |>
+  arrange(month, year)
+
 benchmark <- tribble(
   ~unit, ~id, ~published, ~source,
   "Legislative period", 22, 524L, "https://www.parlament.gv.at/dokument/archiv/01ParlTransparent07-06.pdf#page=14",
@@ -52,7 +64,7 @@ if (sys.nframe() == 0L) {
       sitting_comparison = sittings$comparison,
       sitting_high_coverage = sittings$high_coverage,
       sitting_monthly = sittings$monthly,
-      sitting_year_month = sittings$year_month,
+      sitting_year_month = sitting_plot_data,
       sitting_speeches = sittings$by_sitting,
       speeches = sittings$contributions
     ),

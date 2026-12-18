@@ -47,7 +47,7 @@ summarise_sitting_calendar <- function(days, sittings, timed_speeches, keys) {
     )
 }
 
-build_sitting_analysis <- function(meetings, day_activity, activity, first_year, last_year) {
+build_sitting_records <- function(meetings, day_activity, activity, first_year, last_year) {
   floor_sittings <- meetings |>
     filter(between(year, first_year, last_year), meeting_type %in% c("S", "SO")) |>
     left_join(activity$bounds, by = "meeting_url", relationship = "one-to-one") |>
@@ -115,6 +115,17 @@ build_sitting_analysis <- function(meetings, day_activity, activity, first_year,
       by = "meeting_url", relationship = "one-to-one"
     ) |>
     mutate(across(c(n_contributions, n_timed), ~ coalesce(.x, 0L)))
+
+  list(floor_sittings = floor_sittings, floor_days = floor_days,
+       by_sitting = by_sitting, speeches = speeches)
+}
+
+build_sitting_analysis <- function(meetings, day_activity, activity, first_year, last_year) {
+  records <- build_sitting_records(meetings, day_activity, activity, first_year, last_year)
+  floor_sittings <- records$floor_sittings
+  floor_days <- records$floor_days
+  by_sitting <- records$by_sitting
+  speeches <- records$speeches
 
   coverage <- full_join(
     summarise(floor_days, days_with_floor_sitting = n(), days_with_hours = sum(has_hours),

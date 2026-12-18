@@ -41,7 +41,8 @@ analyse_seasonality <- function(tables, snapshot) {
                                 rush_period, full_year, election_year, covid_2020_2021),
     c("year", "month")
   ) |>
-    mutate(share_annual = if_else(full_year, decisions / sum(decisions), NA_real_), .by = year)
+    mutate(share_observed = decisions / na_if(sum(decisions), 0L),
+           share_annual = if_else(full_year, share_observed, NA_real_), .by = year)
   weekly <- summarise_calendar(
     legislation, days, distinct(calendar, week_start, iso_year, week), "week_start"
   ) |>
@@ -51,7 +52,8 @@ analyse_seasonality <- function(tables, snapshot) {
     filter(full_year) |>
     summarise(mean_share = mean(share_annual), mean_decisions = mean(decisions),
               decisions = sum(decisions), matched_decisions = sum(matched_decisions),
-              sitting_days = sum(sitting_days), .by = c(month, month_label, rush_period)) |>
+              mean_sitting_days = mean(sitting_days), sitting_days = sum(sitting_days),
+              .by = c(month, month_label, rush_period)) |>
     mutate(per_sitting_day = matched_decisions / na_if(sitting_days, 0L),
            sitting_share = sitting_days / sum(sitting_days))
 
@@ -100,18 +102,19 @@ analyse_seasonality <- function(tables, snapshot) {
   # Use weeks with a regular opening or continuation, then include every sitting
   # day in those weeks within the corresponding two-month band.
   recess_weeks <- days |>
-    filter(full_year, recorded_sitting, has_regular, rush_period != "Other months") |>
+    filter(year >= first_year, recorded_sitting, has_regular, rush_period != "Other months") |>
     distinct(year, rush_period, week_start) |>
     slice_max(week_start, n = 2, by = c(year, rush_period))
   recess_window <- days |>
-    filter(full_year, recorded_sitting) |>
+    filter(year >= first_year, recorded_sitting) |>
     left_join(mutate(recess_weeks, in_window = TRUE),
               by = c("year", "rush_period", "week_start"), relationship = "many-to-one") |>
     mutate(window = if_else(coalesce(in_window, FALSE), rush_period, "Other sitting days")) |>
-    summarise(sitting_days = n(), decisions = sum(n_legislative_decisions), .by = window) |>
+    summarise(sitting_days = n(), decisions = sum(n_legislative_decisions),
+              .by = c(full_year, window)) |>
     mutate(share_days = sitting_days / sum(sitting_days),
            share_decisions = decisions / sum(decisions),
-           per_sitting_day = decisions / sitting_days)
+           per_sitting_day = decisions / sitting_days, .by = full_year)
 
   period_calendar <- snapshot$period_dates |>
     mutate(legis_period = as.integer(legis_period),
@@ -137,7 +140,7 @@ analyse_seasonality <- function(tables, snapshot) {
     mutate(ongoing = is.na(date_end) | date_end > end)
 
   busiest_days <- days |>
-    filter(full_year, recorded_sitting) |>
+    filter(year >= first_year, recorded_sitting) |>
     arrange(desc(n_legislative_decisions), date) |>
     slice_head(n = 10)
 

@@ -30,9 +30,19 @@ rate <- scales::label_number(accuracy = 0.1)
 base <- results$sensitivity |> slice(1)
 profile <- results$monthly_profile
 sample_years <- str_c(results$first_year, "–", results$last_year)
-december_days <- results$legislation |>
-  filter(date_adopted %in% seq(ymd("2026-12-09"), ymd("2026-12-11"), by = "day")) |>
-  nrow()
+current <- filter(results$monthly, year == 2026)
+december <- filter(current, month == 12)
+december_2026 <- filter(current_months, month == 12)
+current_decisions <- filter(results$legislation, year == 2026, month == 12)
+current_nonbudget <- sum(!current_decisions$budget_broad)
+busiest_december <- results$day_activity |>
+  filter(year == 2026, month == 12) |>
+  slice_max(n_legislative_decisions, n = 1, with_ties = FALSE)
+last_sitting <- max(tables$meetings$date)
+snapshot_note <- str_c("Nationalrat  ·  Last sitting: ", format(last_sitting, "%d %b %Y"),
+                       "  ·  Data as of ", format(snapshot$as_of, "%d %b %Y"))
+bar_key <- "Bars show 2004–2025. Gold diamonds show 2026."
+profile_decembers <- filter(results$monthly, full_year, month == 12)
 calendar_rank <- results$monthly |>
   filter(full_year) |>
   mutate(rank = min_rank(desc(decisions)), .by = year)
@@ -56,7 +66,9 @@ strict_december <- filter(sittings$high_coverage, group == "December")
 strict_other <- filter(sittings$high_coverage, group == "Other months")
 ```
 
-The Nationalrat met on 9, 10 and 11 December 2026 for its last scheduled run of regular sittings that year. The agenda included gambling reform, a tax package and changes to military and civilian service. In the decision records, I count `r number(december_days)` federal legislative decisions across those three dates. How much of that workload was peculiar to December 2026, and how much was part of the Nationalrat’s annual rhythm? [Parliament’s preview of the December sittings](https://www.parlament.gv.at/aktuelles/news/Das-passiert-bis-11.-Dezember-im-Parlament)
+On 11 December 2026, Austria’s Nationalrat held its last scheduled sitting of the year. Over just three days, from 9 to 11 December, it adopted **`r number(december$decisions)` federal legislative decisions**. The agenda included gambling reform, a tax package and changes to military and civilian service. Was this an unusually busy December, or does the Nationalrat regularly take a large share of its decisions just before Christmas? [Parliament’s preview](https://www.parlament.gv.at/aktuelles/news/Das-passiert-bis-11.-Dezember-im-Parlament) · [Closing remarks at the 114th sitting](https://www.parlament.gv.at/aktuelles/mediathek/XXVIII/NRSITZ/114?DEBATTE=400)
+
+A special sitting could still add to the count. I show 2026 as observed through `r format(snapshot$as_of, "%d %B")` and use the `r base$years` complete years from `r sample_years` as the benchmark. [Nationalrat work plan](https://www.parlament.gv.at/dokument/swbrett/80300/0010/Arbeitsplan_Nationalrat_September_2026_bis_Juli_2027.pdf#page=2)
 
 ## From Parliament’s records to the figures
 
@@ -64,7 +76,7 @@ The Nationalrat met on 9, 10 and 11 December 2026 for its last scheduled run of 
 %%| label: fig-workflow
 %%| echo: false
 %%| fig-width: 6.5
-%%| fig-cap: "From ParlAT and Parliament’s open data to the figures."
+%%| fig-cap: "From ParlAT and Parliament’s open data to the figures. The 12 December 2026 snapshot covers sittings through 11 December."
 %%{init: {"flowchart": {"diagramPadding": 32}}}%%
 flowchart TD
   P["<b>get_legis_periods()</b><br/>Term boundaries"] --> A
@@ -89,24 +101,26 @@ Matching laws to sitting dates gives the monthly cycle, the heatmap, the decisio
 
 ## The legislative year
 
+December alone accounted for **`r pct(december$share_observed)`** of the `r number(sum(current$decisions))` legislative decisions recorded in 2026. July came second, with `r number(current$decisions[current$month == 7])` decisions.
+
 Across `r sample_years`, the Nationalrat adopted `r number(base$decisions)` legislative decisions in this dataset. In the average year, June and July together accounted for **`r pct(base$june_july)`** of decisions and November and December for **`r pct(base$nov_dec)`**. I first calculate each month’s share of its own year’s output, then average the shares so that busy years carry the same weight as quieter ones.
 
 ```{r}
 #| label: fig-cycle
-#| fig-height: 3.6
+#| fig-height: 4
 #| fig-cap: "The annual legislative cycle. Each complete calendar year has equal weight."
-#| fig-alt: "Monthly bars show mean shares of yearly legislative decisions. June and July are highlighted in teal and November and December in rust."
-plot_monthly_cycle(profile)
+#| fig-alt: "Monthly bars show mean shares of yearly legislative decisions. Gold diamonds show 2026, with the highest share in December."
+plot_monthly_cycle(profile, current) |> with_snapshot_note(snapshot_note, bar_key)
 ```
 
-July and December each accounted for about a fifth of the decisions in a typical year (`r pct(summer$mean_share)` and `r pct(base$december)`, respectively). November was quieter, at `r pct(profile$mean_share[profile$month == 11])`. December ranked among the three busiest months in `r december_top_three` of `r base$years` complete years, counting ties. The heatmap shows the recurrence and the year-to-year variation behind the average.
+July and December each accounted for about a fifth of the decisions in a typical year (`r pct(summer$mean_share)` and `r pct(base$december)`, respectively). November was quieter, at `r pct(profile$mean_share[profile$month == 11])`. December ranked among the three busiest months in `r december_top_three` of `r base$years` complete years, counting ties. Only `r sum(profile_decembers$share_annual > december$share_observed)` of those Decembers accounted for a larger share of the year’s decisions than December 2026 has so far.
 
 ```{r}
 #| label: fig-heatmap
 #| fig-height: 6.7
 #| fig-cap: "Monthly shares within individual years. Darker cells indicate more of that year’s legislative output."
-#| fig-alt: "The heatmap shows repeated peaks in July and December. The table below gives monthly shares for each year and flags election and early COVID years."
-plot_monthly_heatmap(results$monthly)
+#| fig-alt: "The heatmap shows repeated peaks in July and December. A gold outline marks December 2026 in the year-to-date row."
+plot_monthly_heatmap(results$monthly) |> with_snapshot_note(snapshot_note)
 ```
 
 <details>
@@ -116,12 +130,13 @@ plot_monthly_heatmap(results$monthly)
 #| label: tbl-heatmap-data
 #| results: asis
 heatmap_data <- results$monthly |>
-  filter(full_year) |>
+  filter(full_year | year == 2026) |>
   mutate(
     year_label = str_c(year, if_else(election_year, " (election)", ""),
-                       if_else(covid_2020_2021, " (early COVID)", "")),
+                       if_else(covid_2020_2021, " (early COVID)", ""),
+                       if_else(full_year, "", " (to 12 Dec)")),
     month_label = factor(month_label, levels = month.abb),
-    share = pct(share_annual)
+    share = pct(share_observed)
   ) |>
   select(Year = year_label, month_label, share) |>
   pivot_wider(names_from = month_label, values_from = share, names_sort = TRUE)
@@ -135,14 +150,16 @@ cat("</div>\n")
 
 ## More sitting days or busier sitting days?
 
+The Nationalrat sat on **`r december$sitting_days` days** in December 2026, close to the historical December average of `r rate(profile$mean_sitting_days[profile$month == 12])`. What stood out was the workload on those days. The Nationalrat adopted **`r rate(december$per_sitting_day)` decisions per day**.
+
 Pooling all complete years, December accounted for **`r pct(base$december_pooled_share)`** of decisions and **`r pct(base$december_sitting_share)`** of recorded plenary sitting days. Its sitting days averaged **`r rate(base$december_rate)` decisions**, compared with **`r rate(base$other_month_rate)`** during the rest of the year. July also averaged `r rate(summer$per_sitting_day)` decisions per sitting day. The calculations include days with a recorded sitting and zero legislative decisions. If two numbered sittings share a date, that date contributes one day to the denominator.
 
 ```{r}
 #| label: fig-sittings
-#| fig-height: 4.7
-#| fig-cap: "Sitting days and decisions per sitting day, pooled across complete calendar years."
-#| fig-alt: "Two aligned monthly bar charts compare how often the Nationalrat sits with how many legislative decisions are adopted per sitting day."
-plot_sitting_intensity(profile)
+#| fig-height: 5.3
+#| fig-cap: "The upper bars show the mean number of sitting days per month across 2004–2025. The lower bars divide total decisions by total sitting days in each month over those years."
+#| fig-alt: "Two aligned monthly bar charts compare how often the Nationalrat sits with how many legislative decisions are adopted per sitting day. Gold diamonds show 2026, including 14 decisions per day in December."
+plot_sitting_intensity(profile, current) |> with_snapshot_note(snapshot_note, bar_key)
 ```
 
 ### Longer sittings or more decisions per hour?
@@ -151,13 +168,16 @@ Sitting days ran longer in July, and numbered sittings averaged more contributio
 
 ```{r}
 #| label: fig-sitting-speeches
-#| fig-height: 6.2
-#| fig-cap: "Sitting duration, speech length and speech frequency by month across individual years, 2004–2025."
-#| fig-alt: "Three panels show monthly boxplots of year-level sitting hours, speech duration and speech counts. Each dot is one year’s value for that month. The accompanying table gives the values and sample sizes."
-plot_sitting_speeches(sittings$year_month)
+#| fig-height: 6.7
+#| fig-cap: "Sitting duration, speech length and speech frequency by month. Each dot represents one year from 2004 to 2025. Gold diamonds show each month of 2026 with a sitting. The Nationalrat did not sit in August 2026."
+#| fig-alt: "Three panels show monthly boxplots of year-level sitting hours, speech duration and speech counts. Gold diamonds for eleven months show the 2026 values against the 2004–2025 distributions. The table gives values and sample sizes."
+plot_sitting_speeches(sitting_plot_data) |>
+  with_snapshot_note(snapshot_note, "Dots and boxes show 2004–2025. Gold diamonds show 2026.")
 ```
 
-The boxes give each year equal weight. Each box spans the middle half of the yearly values, and the whiskers reach the furthest observations within 1.5 interquartile ranges of the quartiles. The table gives the observed values and their sample sizes.
+Across the three regular sittings on 9–11 December 2026, the median sitting day lasted **`r rate(december_2026$median_hours)` hours**. The median contribution lasted **`r rate(december_2026$median_speech_minutes)` minutes**, and each sitting averaged **`r rate(december_2026$mean_contributions)` contributions**.
+
+The boxes give each year from 2004 to 2025 equal weight. Each box spans the middle half of the yearly values, and the whiskers reach the furthest observations within 1.5 interquartile ranges of the quartiles. The table gives the observed values and their sample sizes.
 
 Across the full period, August has usable data for just `r sittings$monthly$n_days[sittings$monthly$month == 8]` sitting days and `r sittings$monthly$n_sittings[sittings$monthly$month == 8]` speech registers.
 
@@ -167,7 +187,7 @@ Across the full period, August has usable data for just `r sittings$monthly$n_da
 ```{r}
 #| label: tbl-sitting-speeches
 #| tbl-cap: "One row per month and year with recorded sitting time or speech activity."
-sittings$year_month |>
+sitting_plot_data |>
   transmute(
     Month = month.name[month], Year = year, `Timed days` = n_days,
     `Median hours per day` = rate(median_hours),
@@ -182,8 +202,9 @@ sittings$year_month |>
 
 ```{r}
 #| label: tbl-sitting-time
-#| tbl-cap: "Sitting duration and recorded speech activity, 2004–2025."
+#| tbl-cap: "Sitting duration and speech activity in 2004–2025, with December 2026 shown separately."
 sitting_comparison |>
+  bind_rows(mutate(december_2026, group = "December 2026")) |>
   transmute(
     Month = group, `Timed days` = n_days,
     `Median hours per day` = rate(median_hours),
@@ -194,9 +215,9 @@ sitting_comparison |>
   knitr::kable(align = c("l", rep("r", 5)))
 ```
 
-December averaged `r number(december_clock$mean_contributions)` completed contributions per sitting, compared with `r number(other_clock$mean_contributions)` in months outside July and December. The median contribution was `r rate(december_clock$median_speech_minutes)` minutes in December and `r rate(other_clock$median_speech_minutes)` in those other months. These are contributions from the entire plenary agenda, including brief interventions, so the figures describe the mix of floor activity across sittings.
+In 2004–2025, December averaged `r number(december_clock$mean_contributions)` completed contributions per sitting, compared with `r number(other_clock$mean_contributions)` in months outside July and December. The median contribution was `r rate(december_clock$median_speech_minutes)` minutes in December and `r rate(other_clock$median_speech_minutes)` in those other months. These are contributions from the entire plenary agenda, including brief interventions, so the figures describe the mix of floor activity across sittings.
 
-Opening and closing times were usable for `r number(timing_coverage$days_with_hours)` of `r number(timing_coverage$days_with_floor_sitting)` days with regular or special sittings. Coverage was lowest in November, at `r november_clocks$timed_days` of `r november_clocks$eligible_days` days. Speech logs covered `r number(timing_coverage$sittings_with_debate_log)` of `r number(timing_coverage$floor_sittings)` numbered sittings. I split overnight sittings at midnight and use elapsed opening-to-closing time, including breaks. A clock record must cover every date named in the sitting title. The speech figures group contributions by the opening month of the numbered sitting. [Parliament’s documentation for plenary sittings](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/plenarsitzungen)
+In the historical sample, opening and closing times were usable for `r number(timing_coverage$days_with_hours)` of `r number(timing_coverage$days_with_floor_sitting)` days with regular or special sittings. Coverage was lowest in November, at `r november_clocks$timed_days` of `r november_clocks$eligible_days` days. Speech logs covered `r number(timing_coverage$sittings_with_debate_log)` of `r number(timing_coverage$floor_sittings)` numbered sittings. I split overnight sittings at midnight and use elapsed opening-to-closing time, including breaks. A clock record must cover every date named in the sitting title. The speech figures group contributions by the opening month of the numbered sitting. [Parliament’s documentation for plenary sittings](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/plenarsitzungen)
 
 The December rate remains higher in the `r length(sittings$years)` years with at least 95% coverage for both clocks and speech registers (`r timing_years`). Election years account for `r timing_elections` of those `r length(sittings$years)` years and `r sum(main_years %in% election_years)` of `r length(main_years)` years in the full sample. The gap narrows to `r per_hour(strict_december$decisions_per_hour)` versus `r per_hour(strict_other$decisions_per_hour)` decisions per hour, and December’s longer sitting days and higher speech counts disappear in that subset. The estimates for duration and speech frequency are sensitive to which years we use.
 
@@ -205,7 +226,7 @@ The December rate remains higher in the `r length(sittings$years)` years with at
 
 ```{r}
 #| label: tbl-clock-coverage
-#| tbl-cap: "Days with usable opening and closing times among days with regular or special sittings."
+#| tbl-cap: "Days with usable opening and closing times among days with regular or special sittings, 2004–2025."
 sittings$clock_coverage_by_month |>
   transmute(
     Month = month.name[month], `Eligible days` = eligible_days, `Timed days` = timed_days,
@@ -218,14 +239,15 @@ sittings$clock_coverage_by_month |>
 
 ### The last sitting weeks before the breaks
 
-The dates of the last sittings before a break vary from year to year. As a second check, I took the last two ISO weeks with a regular sitting in June–July and in November–December of each complete year. The table counts recorded sitting days within those weeks and the corresponding month bands. This uses the sitting calendar to choose the windows, independently of the volume of decisions. Parliament’s ordinary session follows a September-to-July schedule. Christmas is a break in the sitting calendar within that session. [Parliament’s explanation of the session calendar](https://www.parlament.gv.at/verstehen/nationalrat/aufgaben/index.html)
+The dates of the last sittings before a break vary from year to year. As a second check, I took the last two ISO weeks with a regular sitting in June–July and in November–December of each year, using the weeks observed so far for 2026. The table counts recorded sitting days within those weeks and the corresponding month bands. This uses the sitting calendar to choose the windows, independently of the volume of decisions. Parliament’s ordinary session follows a September-to-July schedule. Christmas is a break in the sitting calendar within that session. [Parliament’s explanation of the session calendar](https://www.parlament.gv.at/verstehen/nationalrat/aufgaben/index.html)
 
 ```{r}
 #| label: tbl-recess
 #| tbl-cap: "The final two regular sitting weeks in each seasonal window."
 results$recess_window |>
-  arrange(match(window, c("June–July", "November–December", "Other sitting days"))) |>
+  arrange(desc(full_year), match(window, c("June–July", "November–December", "Other sitting days"))) |>
   transmute(
+    Period = if_else(full_year, sample_years, "2026 to date"),
     Window = recode_values(window,
                            from = c("June–July", "November–December", "Other sitting days"),
                            to = c("Before the summer break", "Near year-end", "Other sitting days")),
@@ -233,14 +255,14 @@ results$recess_window |>
     `Share of days` = pct(share_days), `Share of decisions` = pct(share_decisions),
     `Decisions per day` = rate(per_sitting_day)
   ) |>
-  knitr::kable(align = c("l", rep("r", 5)))
+  knitr::kable(align = c("l", "l", rep("r", 5)))
 ```
 
 A stricter recess definition would use Parliament’s published session dates for the summer and the last regular sitting in its annual work plans for Christmas. Those dates would let us distinguish planned breaks from unusually long gaps and test how much the result depends on including extraordinary sittings. [Historical session dates](https://www.parlament.gv.at/dokument/unterlagen/Tagungen-ab-der-V.-GP.pdf)
 
 ```{r}
 #| label: tbl-busiest
-#| tbl-cap: "The ten busiest sitting dates in the complete-year sample, ordered by decisions and then by date."
+#| tbl-cap: "The ten busiest sitting dates from 2004 through 12 December 2026, ordered by decisions and then by date."
 results$busiest_days |>
   transmute(Date = as.character(date), `Legislative period` = as.character(as.roman(legis_period)),
             `Sitting numbers recorded on the date` = meeting_numbers,
@@ -248,16 +270,18 @@ results$busiest_days |>
   knitr::kable()
 ```
 
+The busiest day of the December 2026 run was `r format(busiest_december$date, "%d %B")`, with `r busiest_december$n_legislative_decisions` decisions. It fell just short of the `r min(results$busiest_days$n_legislative_decisions)` decisions needed to make the top ten.
+
 ## Does the pattern change?
 
-The June–July and November–December shares vary across legislative periods. These are shares of all observed decisions within each term. Even completed terms begin and end in different months, while the current term ends at the data cutoff in this comparison. The differences combine the annual rhythm with election timing and the length of each term. The XXII period also has incomplete decision coverage for 2003.
+The June–July and November–December shares vary across legislative periods. These are shares of all observed decisions within each term. Even completed terms begin and end in different months, and the figures for the ongoing XXVIII term include all `r december$decisions` decisions from December 2026. The differences combine the annual rhythm with election timing and the length of each term. The XXII period also has incomplete decision coverage for 2003.
 
 ```{r}
 #| label: fig-legislative-periods
 #| fig-height: 4
 #| fig-cap: "June–July and November–December shares by Nationalrat legislative period."
 #| fig-alt: "The relative weight of summer and year-end decisions varies by legislative period. The table below gives both shares and flags partial coverage."
-plot_periods(results$period_profile)
+plot_periods(results$period_profile) |> with_snapshot_note(snapshot_note)
 ```
 
 <details>
@@ -287,7 +311,7 @@ Budget votes could create a peak even if other decisions were spread more evenly
 
 ```{r}
 #| label: tbl-sensitivity
-#| tbl-cap: "Seasonal shares and December sitting-day intensity under alternative samples."
+#| tbl-cap: "Seasonal shares and December sitting-day intensity under alternative historical samples through 2025."
 results$sensitivity |>
   transmute(Sample = sample, Years = years, Decisions = number(decisions),
             `Jun–Jul` = pct(june_july), `Nov–Dec` = pct(nov_dec),
@@ -296,16 +320,18 @@ results$sensitivity |>
   knitr::kable(align = c("l", rep("r", 7)))
 ```
 
-December still averaged `r rate(broad_budget$december_rate)` decisions per sitting day after excluding the broader budget and finance category, compared with `r rate(broad_budget$other_month_rate)` elsewhere in the calendar. The gap also persists when election years or the early COVID years are removed. Adding the undercovered year 2003 makes little difference to the seasonal shares.
+In December 2026, the broader budget check leaves **`r current_nonbudget` of `r december$decisions` decisions**, or `r rate(current_nonbudget / december$sitting_days)` per sitting day.
+
+Across the historical sample, December still averaged `r rate(broad_budget$december_rate)` decisions per sitting day after excluding the broader budget and finance category, compared with `r rate(broad_budget$other_month_rate)` elsewhere in the calendar. The gap also persists when election years or the early COVID years are removed. Adding the undercovered year 2003 makes little difference to the seasonal shares.
 
 ## What counts as a legislative decision?
 
 One observation is one unique Nationalrat `BNR` dossier for an adopted federal or federal constitutional law. A package counts once even if it amends several statutes. The wider `BNR` filter also picks up other parliamentary decisions. Even the narrower `BNR` document type includes treaty approvals and federal–state agreements, so I use the official decision description and check unresolved records against linked votes. I exclude repeat votes explicitly labelled *Beharrungsbeschluss*. The unit is Nationalrat adoption. Promulgation and the final outcome after Bundesrat involvement are separate events. [Parliament’s decision dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/beschluesse) · [The legislative procedure in the Nationalrat](https://www.parlament.gv.at/verstehen/gesetzgebung/weg-eines-gesetzes/nationalrat)
 
-The open-data decision series starts in the XXII legislative period. For 2003, the reconstructed series contains `r coverage_2003$reconstructed` decisions against `r coverage_2003$published` in Parliament’s published tally. The main figures therefore use January `r results$first_year` through December `r results$last_year`. The other five benchmark counts match Parliament’s published totals, including 140 decisions in 2024 and 108 in 2025. [The XXII-period tally](https://www.parlament.gv.at/dokument/archiv/01ParlTransparent07-06.pdf#page=14)
+The open-data decision series starts in the XXII legislative period. For 2003, the reconstructed series contains `r coverage_2003$reconstructed` decisions against `r coverage_2003$published` in Parliament’s published tally. The historical comparison therefore uses January `r results$first_year` through December `r results$last_year`. The other five benchmark counts match Parliament’s published totals, including 140 decisions in 2024 and 108 in 2025. [The XXII-period tally](https://www.parlament.gv.at/dokument/archiv/01ParlTransparent07-06.pdf#page=14)
 
-The December 2026 opening example uses data through `r format(snapshot$as_of, "%d %B %Y")`. When available, a linked successful third-reading date takes precedence. Otherwise I use the date in the decision heading or the Nationalrat stage, checking the dates against the sitting calendar. The records include multi-day sittings, and some historical dossiers use the filing date as the Nationalrat stage date. `r if (unmatched == 0L) "Every decision in the main sample matched a recorded sitting date in its legislative period." else str_c(number(unmatched), " decisions in the main sample have no matching sitting date. They contribute to monthly output and are excluded from sitting-day rates.")` [Parliament’s plenary dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/plenarsitzungen)
+The 2026 figures use data through `r format(snapshot$as_of, "%d %B %Y")`. When available, a linked successful third-reading date takes precedence. Otherwise I use the date in the decision heading or the Nationalrat stage, checking the dates against the sitting calendar. The records include multi-day sittings, and some historical dossiers use the filing date as the Nationalrat stage date. `r if (unmatched == 0L) "Every decision in the main sample matched a recorded sitting date in its legislative period." else str_c(number(unmatched), " decisions in the main sample have no matching sitting date. They contribute to monthly output and are excluded from sitting-day rates.")` [Parliament’s plenary dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/plenarsitzungen)
 
 ## What the calendar can tell us
 
-July and December concentrate legislative decisions, and the difference remains after accounting for the number of sitting days. The calendar tells us when the work reaches the floor. Measuring the time a bill spends in the process would require a separate linkage from introduction and committee action to the successful vote. The December agenda illustrates why that matters. One decision can cover a wide tax package, while several decisions can amend individual laws. Here, each vote’s place in the calendar and the number of decisions per sitting day are the measures of legislative activity.
+December 2026 followed a familiar pattern, but the peak was especially high. The Nationalrat adopted `r rate(december$per_sitting_day)` decisions per sitting day, against the historical December average of `r rate(base$december_rate)`. Across the longer series, July stands out alongside December. The calendar tells us when the work reaches the floor. Measuring the time a bill spends in the process would require a separate linkage from introduction and committee action to the successful vote. The December agenda illustrates why that matters. One decision can cover a wide tax package, while several decisions can amend individual laws. Here, each vote’s place in the calendar and the number of decisions per sitting day are the measures of legislative activity.
