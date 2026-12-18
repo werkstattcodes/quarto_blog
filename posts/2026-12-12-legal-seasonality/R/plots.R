@@ -153,6 +153,20 @@ plot_bill_counts <- function(months, measure, title, axis, facet_elections = FAL
   maxima <- points |>
     arrange(desc(year)) |>
     slice_max(value, by = c(month, any_of("election_group")), with_ties = FALSE)
+  if (facet_elections) {
+    selected_peaks <- tribble(
+      ~month, ~year,
+      5, 2006,
+      6, 2017,
+      7, 2024,
+      7, 2022,
+      9, 2005,
+      10, 2022,
+      11, 2020,
+      12, 2007
+    )
+    maxima <- semi_join(maxima, selected_peaks, by = join_by(month, year))
+  }
   gap <- max(points$value) * .06
   plot <- monthly_boxplot(points, background, current_size = if (facet_elections) 2.5 else 3.6,
                           box_width = if (facet_elections) .46 else .56) +
@@ -168,9 +182,10 @@ plot_bill_counts <- function(months, measure, title, axis, facet_elections = FAL
       filter(year < 2026) |>
       summarise(value = median(value), .by = c(month, election_group, election_year)) |>
       mutate(x = month + if_else(election_year, .265, -.265),
-             align = if_else(election_year, 0, 1))
+             align = if_else(election_year, 0, 1),
+             label = if_else(month == 12 & !election_year, str_c("Median ", value), as.character(value)))
     plot <- plot +
-      geom_text(data = medians, aes(x = x, label = value, hjust = align),
+      geom_text(data = medians, aes(x = x, label = label, hjust = align),
                 size = 3, fontface = "bold", colour = "#172A3C") +
       facet_wrap(vars(election_group), ncol = 1, axes = "all_x") +
       theme(
