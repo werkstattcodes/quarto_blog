@@ -115,9 +115,10 @@ boxplot_points <- function(data) {
     )
 }
 
-monthly_boxplot <- function(points) {
+monthly_boxplot <- function(points, background = NULL) {
   types <- c("Other years", "Nationalrat election year", "2026")
   ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
+    background +
     geom_boxplot(aes(fill = rush_period), width = .56, alpha = .35, linewidth = .45,
                  outlier.shape = NA, na.rm = TRUE) +
     geom_point(data = points, aes(x = x, colour = year_type, shape = year_type, size = year_type),
@@ -137,7 +138,11 @@ plot_bill_counts <- function(months, measure, title, axis, facet_elections = FAL
   points <- months |>
     mutate(value = {{ measure }}) |>
     boxplot_points()
+  background <- NULL
   if (facet_elections) {
+    # Omitting the facet column repeats the same observations behind both groups.
+    background <- geom_point(data = points, aes(x = x), colour = "#C4C9CE",
+                             size = 1.55, show.legend = FALSE)
     points <- points |>
       mutate(election_group = factor(election_year, levels = c(FALSE, TRUE),
                                      labels = c("Non-election years", "Election years")))
@@ -147,7 +152,7 @@ plot_bill_counts <- function(months, measure, title, axis, facet_elections = FAL
     arrange(desc(year)) |>
     slice_max(value, by = c(month, any_of("election_group")), with_ties = FALSE)
   gap <- max(points$value) * .06
-  plot <- monthly_boxplot(points) +
+  plot <- monthly_boxplot(points, background) +
     geom_segment(data = maxima, aes(x = x, xend = x, yend = value + gap * .6),
                  colour = "#6C7E8F", linewidth = .32) +
     geom_text(data = maxima, aes(x = x, y = value + gap, label = year),
