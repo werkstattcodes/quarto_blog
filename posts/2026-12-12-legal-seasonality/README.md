@@ -18,10 +18,11 @@ quarto preview posts/2026-12-12-legal-seasonality/index.qmd
 
 Analysis requires R, tidyverse, dplyr 1.2.0 or later, and lubridate. The Quarto document also uses knitr and ragg. Refreshing the source data additionally uses httr2 and ParlAT. The snapshot was retrieved with ParlAT 0.1.0 at commit [8a9f8fe](https://github.com/werkstattcodes/ParlAT/tree/8a9f8fec43bc50b183b639d20ee68a13d05cf1e7) and analysed with R 4.6.2. The RDS snapshot records the exact package revision and retrieval time.
 
-To refresh the snapshot, run the three retrieval scripts from the post directory. They query public Parliament data and can take several minutes. They keep resumable caches in `data/raw/`. Use an empty cache directory for a fresh pull of already downloaded records. Set `LEGAL_AS_OF` to an ISO date to advance the cutoff deliberately. The scripts cover XXII through XXVIII and should be updated when a new legislative period begins.
+To refresh the snapshot, run the four retrieval scripts from the post directory. They query public Parliament data and can take several minutes. They keep resumable caches in `data/raw/`. Use an empty cache directory for a fresh pull of already downloaded records. Set `LEGAL_AS_OF` to an ISO date to advance the cutoff deliberately. The scripts cover XXII through XXVIII and should be updated when a new legislative period begins.
 
 ```sh
 Rscript R/retrieve_data.R
+Rscript R/retrieve_government_bills.R
 Rscript R/retrieve_evidence.R
 Rscript R/retrieve_sittings.R
 Rscript R/run_analysis.R
@@ -29,6 +30,7 @@ Rscript R/run_analysis.R
 
 ## Source records and unit
 
+- `ParlAT::get_items(institution = "NR", legis_period = gp, item = "RV")` supplies government bills. Count one unique dossier of type `Regierungsvorlage: Bundes(verfassungs)gesetz` on its receipt date, regardless of later adoption. The submission and decision series use different populations. The monthly counts include zeroes and use the same cutoff. [Example receipt record](https://www.parlament.gv.at/gegenstand/XXVIII/I/826)
 - `ParlAT::get_items(institution = "NR", legis_period = gp, item = "BNR", type_doc = "BNR")` retrieves candidate Nationalrat decisions by term. The Parliament documents coverage from XXII. The query returned no decision records for XXI. The broader `item = "BNR"` filter also returned other resolution types. Inspect `type_doc`, `item_url`, `date`, `subject`, `topics` and `keywords` before using them. [Parliament’s decision dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/beschluesse)
 - `ParlAT::get_item_details(url, votes = FALSE)` was used to inspect decision detail records. The retrieval script batches requests to the same official JSON endpoint and stores the decision description, stage dates and linked dossiers. The linked-document pass checks years with older metadata, records with conflicting dates, and every candidate whose initial classification is unresolved. It follows a committee report’s primary item where available. To use a linked third-reading date, the source must cite the exact BNR identifier and yield a unique successful third-reading date. [Parliament’s explanation of the Nationalrat stage](https://www.parlament.gv.at/verstehen/gesetzgebung/weg-eines-gesetzes/nationalrat)
 - `ParlAT::get_plenary_meetings(institution = "NR", legis_period = gp, meeting_and_activities = "meetings")` supplies the term, sitting number, opening date, title, type and URL. It returns numbered regular, special and follow-on sittings, as well as occasional unnumbered archival supplements. The supplements are excluded. Explicit continuation dates in the sitting titles also count as occupied dates. [Parliament’s plenary dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/plenarsitzungen)
@@ -46,10 +48,13 @@ For the adoption date, the code prefers a linked successful vote. Otherwise it u
 | `meetings.csv` | One numbered plenary sitting | Opening date, term, meeting number, type, title and source URL |
 | `meeting_activity.csv` | One numbered plenary sitting | Linked decisions and a decision count marked missing when decisions could fall in more than one meeting on the same date |
 | `day_activity.csv` | One calendar date with a sitting or eligible decision | Numbered sittings on the date, recorded-sitting flag, decision count, and calendar and year flags |
+| `bill_months.csv` | Calendar month and year | Government submissions, legislative decisions and a Nationalrat election-year flag |
 | `monthly.csv`, `weekly.csv` | One calendar month or Monday-start ISO week | Output, output matched to a sitting date, number of sitting days and output per sitting day, including weeks and months with no decisions |
 | `monthly_profile.csv`, `period_monthly.csv`, `period_profile.csv` | One month, term-month, or term | Complete-year monthly cycle, within-term shares and sitting-day rates |
 | `sensitivity.csv`, `recess_window.csv`, `recess_weeks.csv`, `busiest_days.csv` | Analytical summaries | Budget, election, early COVID and early-coverage checks, final regular sitting weeks and the ten busiest days |
 | `decision_audit.csv`, `benchmark.csv` | Candidate BNR record or published count | Classification, competing dates and date-match status, plus comparisons with selected published Nationalrat counts |
+
+All boxplots use red circles for the whole calendar year of each Nationalrat election (2006, 2008, 2013, 2017, 2019 and 2024) and blue circles for other complete years. The historical boxes include both groups. Gold diamonds mark 2026. The monthly maxima on the two count plots include 2026 and use the latest year in a tie.
 
 Multiple numbered sittings on the same date count as one sitting day. Days with a recorded sitting and zero qualifying decisions stay in the denominator. The calendar counts include unmatched decisions. The rate numerator uses only decisions matched to recorded sitting days. Missing sitting numbers on days with multiple sittings preserve uncertainty about attribution by meeting without affecting daily totals. Weekly dates pair ISO week number with ISO week-year. The first and last weeks can be partial.
 

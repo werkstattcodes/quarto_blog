@@ -10,6 +10,15 @@ evidence <- readRDS("data/raw/vote-evidence.rds")
 stopifnot(identical(attr(evidence, "snapshot_retrieved_at"), snapshot$retrieved_at))
 tables <- build_tables(snapshot, evidence)
 results <- analyse_seasonality(tables, snapshot)
+government_bills <- readRDS("data/raw/government-bills.rds")
+stopifnot(identical(attr(government_bills, "snapshot_retrieved_at"), snapshot$retrieved_at))
+# Use the full calendar so months without submissions also contribute a zero.
+bill_months <- results$monthly |>
+  filter(full_year | year == 2026) |>
+  select(year, month, rush_period, election_year, decisions) |>
+  left_join(count(government_bills, year = year(date), month = month(date), name = "submitted"),
+            by = c("year", "month"), relationship = "one-to-one") |>
+  mutate(submitted = coalesce(submitted, 0L))
 sitting_details <- readRDS("data/raw/sitting-details.rds")
 stopifnot(identical(sitting_details$snapshot_retrieved_at, snapshot$retrieved_at))
 sittings <- build_sitting_analysis(tables$meetings, tables$day_activity, sitting_details,
@@ -57,6 +66,7 @@ if (sys.nframe() == 0L) {
     tables[c("meetings", "meeting_activity")],
     results[map_lgl(results, is.data.frame)],
     list(
+      bill_months = bill_months,
       floor_days = sittings$floor_days,
       sitting_duration = sittings$floor_sittings,
       sitting_coverage = sittings$coverage,

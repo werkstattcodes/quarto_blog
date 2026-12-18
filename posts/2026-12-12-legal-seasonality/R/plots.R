@@ -89,6 +89,67 @@ plot_sitting_intensity <- function(profile, current) {
     theme(strip.text = element_text(hjust = 0, face = "bold"))
 }
 
+# Reserve the centre for the current year so ties remain visible.
+boxplot_points <- function(data) {
+  data |>
+    mutate(
+      year_type = case_when(
+        year == 2026 ~ "2026",
+        year %in% election_years ~ "Nationalrat election year",
+        TRUE ~ "Other years"
+      )
+    ) |>
+    mutate(
+      # Spread equal counts across their side of the month, especially at zero.
+      offset = if (n() > 1) {
+        seq(.11, .38, length.out = n())[row_number(year)]
+      } else {
+        .13 + (year %% 5) * .045
+      },
+      x = case_when(
+        year == 2026 ~ month,
+        year %in% election_years ~ month - offset,
+        TRUE ~ month + offset
+      ),
+      .by = c(month, year_type, value, any_of("measure"))
+    )
+}
+
+monthly_boxplot <- function(points) {
+  types <- c("Other years", "Nationalrat election year", "2026")
+  ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
+    geom_boxplot(aes(fill = rush_period), width = .56, alpha = .35, linewidth = .45,
+                 outlier.shape = NA, na.rm = TRUE) +
+    geom_point(data = points, aes(x = x, colour = year_type, shape = year_type, size = year_type),
+               fill = "#FFD044", stroke = .65, na.rm = TRUE) +
+    scale_colour_manual(NULL, limits = types, values = c("#294C69", "#D43819", "#172A3C")) +
+    scale_shape_manual(NULL, limits = types, values = c(16, 16, 23)) +
+    scale_size_manual(NULL, limits = types, values = c(1.6, 2, 3.6)) +
+    scale_fill_manual(values = plot_colours, guide = "none") +
+    month_axis +
+    scale_y_continuous(expand = expansion(mult = c(.065, .08))) +
+    labs(x = NULL, y = NULL) +
+    seasonality_theme() +
+    theme(legend.margin = margin(0, 0, 0, 0))
+}
+
+plot_bill_counts <- function(months, measure, title, axis) {
+  points <- months |>
+    mutate(value = {{ measure }}) |>
+    boxplot_points()
+  # One label per month. A tied maximum is labelled with the latest year.
+  maxima <- points |>
+    arrange(desc(year)) |>
+    slice_max(value, by = month, with_ties = FALSE)
+  gap <- max(points$value) * .06
+  monthly_boxplot(points) +
+    geom_segment(data = maxima, aes(x = x, xend = x, yend = value + gap * .6),
+                 colour = "#6C7E8F", linewidth = .32) +
+    geom_text(data = maxima, aes(x = x, y = value + gap, label = year),
+              colour = "#18334B", size = 3.2, fontface = "bold") +
+    labs(title = title, y = axis)
+}
+
 plot_sitting_speeches <- function(year_month) {
   measures <- c(
     median_hours = "Median hours per sitting day",
@@ -102,21 +163,11 @@ plot_sitting_speeches <- function(year_month) {
       TRUE ~ "Other months"
     )) |>
     pivot_longer(all_of(names(measures)), names_to = "measure") |>
-    mutate(measure = factor(measure, levels = names(measures), labels = unname(measures)),
-           highlight = year == 2026)
+    mutate(measure = factor(measure, levels = names(measures), labels = unname(measures))) |>
+    boxplot_points()
 
-  ggplot(filter(points, !highlight), aes(month, value, group = month)) +
-    geom_boxplot(aes(fill = rush_period), width = .56, alpha = .35, linewidth = .45,
-                 outlier.shape = NA, na.rm = TRUE) +
-    geom_point(position = position_jitter(width = .16, height = 0, seed = 42),
-               colour = "#18334B", alpha = .7, size = 1.5, na.rm = TRUE) +
-    year_marker(filter(points, highlight, !is.na(value)), aes(month, value)) +
+  monthly_boxplot(points) +
     facet_wrap(vars(measure), ncol = 1, scales = "free_y") +
-    month_axis +
-    scale_y_continuous(expand = expansion(mult = .08)) +
-    scale_fill_manual(values = plot_colours, guide = "none") +
-    labs(x = NULL, y = NULL) +
-    seasonality_theme() +
     theme(strip.text = element_text(hjust = 0, face = "bold"))
 }
 
