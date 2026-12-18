@@ -361,7 +361,21 @@ plot_bill_counts(bill_months, decisions, "When does the Nationalrat pass its law
   ))
 ```
 
-How far back can we see the autumn slowdown? I counted each government bill (*Regierungsvorlage*) when it reached the Nationalrat, regardless of whether it later passed. The adoption chart covers laws from all parliamentary routes, so the two series describe different stages and groups of bills.
+### Does the autumn slowdown start before the vote?
+
+I also looked at when the government submitted its bills. Suppose the Nationalrat receives a government bill in November and passes it in December. The submission counts in November and the adoption in December. If MPs introduce the same proposal instead, only the December vote appears in these charts.
+
+| Measure | [Laws adopted](#fig-adopted-bills-by-election) | [Government bills submitted](#fig-government-bills) |
+|:---|:---|:---|
+| Unit | One Nationalrat decision adopting federal legislation | One government bill submitted to the Nationalrat |
+| Origin | Any route, including government bills, proposals from MPs, committees or the Bundesrat, and popular initiatives | Federal government only |
+| Date | Adoption by the Nationalrat | Receipt by the Nationalrat |
+| Must it pass? | Yes, in the Nationalrat | No, regardless of the eventual outcome |
+| ParlAT code | `BNR` (*Beschluss des Nationalrates*) | `RV` (*Regierungsvorlage*) |
+
+: Both charts cover federal legislation, including constitutional laws. {#tbl-adoptions-submissions tbl-colwidths="[22,41,37]"}
+
+A ministry can draft a proposal (*Ministerialentwurf*). It enters the submissions chart only when the cabinet approves it and the government submits it to the Nationalrat as a *Regierungsvorlage*. [How Austria’s Parliament classifies legislative initiatives](https://www.parlament.gv.at/verstehen/gesetzgebung/gesetzesinitiativen)
 
 ```{r}
 #| label: fig-government-bills
