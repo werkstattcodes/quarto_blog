@@ -338,7 +338,14 @@ In December of the six election years, the Nationalrat adopted a median of **`r 
 #| fig-alt: "Each panel shows the other group in light grey. Non-election years peak in July and December. Election years have a wider range in July and only four or five decisions each December."
 plot_bill_counts(bill_months, decisions, "When does the Nationalrat pass its laws?",
                  "Federal legislative decisions per month", facet_elections = TRUE) |>
-  with_snapshot_note(snapshot_note, "Grey dots show the other group. Boxes cover 2004–2025. Labels mark each group’s maximum (latest year for ties).")
+  with_snapshot_note(
+    note = c(
+      str_c("Austrian Parliament via {ParlAT}  ·  Last sitting ", format(last_sitting, "%d %b %Y"),
+            "  ·  Data as of ", format(snapshot$as_of, "%d %b %Y")),
+      "Analysis by Roland Schmidt  |  @zoowalk.bsky.social  |  https://werk.statt.codes"
+    ),
+    key = "Grey dots show the other group. Boxes cover 2004–2025. Labels mark monthly maxima (latest year for ties)."
+  )
 ```
 
 How far back can we see the autumn slowdown? I counted each government bill (*Regierungsvorlage*) when it reached the Nationalrat, regardless of whether it later passed. The adoption chart covers laws from all parliamentary routes, so the two series describe different stages and groups of bills.
