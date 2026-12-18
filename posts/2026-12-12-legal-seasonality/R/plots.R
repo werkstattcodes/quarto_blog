@@ -173,7 +173,17 @@ plot_bill_counts <- function(months, measure, title, axis, facet_elections = FAL
       geom_text(data = medians, aes(x = x, label = value, hjust = align),
                 size = 3, fontface = "bold", colour = "#172A3C") +
       facet_wrap(vars(election_group), ncol = 1, axes = "all_x") +
-      theme(strip.text = element_text(hjust = 0, face = "bold"))
+      theme(
+        plot.subtitle = ggtext::element_textbox_simple(
+          hjust = 0, width = grid::unit(.9, "npc"),
+          lineheight = 1.15, margin = margin(t = 4, b = 10)
+        ),
+        legend.position = "top",
+        legend.justification = "left",
+        legend.location = "plot",
+        legend.box.spacing = grid::unit(4, "pt"),
+        strip.text = element_text(hjust = 0, face = "bold")
+      )
   }
   plot
 }

@@ -16,7 +16,7 @@ From the blog repository root, start a local Quarto preview and open the URL pri
 quarto preview posts/2026-12-12-legal-seasonality/index.qmd
 ```
 
-Analysis requires R, tidyverse, dplyr 1.2.0 or later, and lubridate. The Quarto document also uses knitr and ragg. Refreshing the source data additionally uses httr2 and ParlAT. The snapshot was retrieved with ParlAT 0.1.0 at commit [8a9f8fe](https://github.com/werkstattcodes/ParlAT/tree/8a9f8fec43bc50b183b639d20ee68a13d05cf1e7) and analysed with R 4.6.2. The RDS snapshot records the exact package revision and retrieval time.
+Analysis requires R, tidyverse, dplyr 1.2.0 or later, and lubridate. The Quarto document also uses knitr, ragg and ggtext. Refreshing the source data additionally uses httr2 and ParlAT. The snapshot was retrieved with ParlAT 0.1.0 at commit [8a9f8fe](https://github.com/werkstattcodes/ParlAT/tree/8a9f8fec43bc50b183b639d20ee68a13d05cf1e7) and analysed with R 4.6.2. The RDS snapshot records the exact package revision and retrieval time.
 
 To refresh the snapshot, run the four retrieval scripts from the post directory. They query public Parliament data and can take several minutes. They keep resumable caches in `data/raw/`. Use an empty cache directory for a fresh pull of already downloaded records. Set `LEGAL_AS_OF` to an ISO date to advance the cutoff deliberately. The scripts cover XXII through XXVIII and should be updated when a new legislative period begins.
 
