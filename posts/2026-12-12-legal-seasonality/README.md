@@ -1,6 +1,6 @@
 # Legal Seasonality
 
-This Quarto draft studies the timing of federal legislative decisions in Austria’s Nationalrat. The main comparison uses complete calendar years from 2004 to 2025. The snapshot closes on 12 December 2026, so the current legislative period and calendar year have partial coverage. The last scheduled Nationalrat sitting was on 11 December. Gold diamonds compare 2026 with the historical bars and boxplots. The heatmap includes a 2026 row and outlines December. The ongoing term, the busiest-day ranking and the recess analysis include the December sittings. [Nationalrat work plan](https://www.parlament.gv.at/dokument/swbrett/80300/0010/Arbeitsplan_Nationalrat_September_2026_bis_Juli_2027.pdf#page=2)
+This Quarto draft studies the timing of federal legislative decisions in Austria’s Nationalrat. The main comparison uses complete calendar years from 2004 to 2025. The snapshot closes on 12 December 2026, so the current legislative period and calendar year have partial coverage. The last scheduled Nationalrat sitting was on 11 December. Yellow circles mark 2026 in the election comparison and gold diamonds mark it in the other boxplots and bar charts. The heatmap includes a 2026 row and outlines December. The ongoing term, the busiest-day ranking and the recess analysis include the December sittings. [Nationalrat work plan](https://www.parlament.gv.at/dokument/swbrett/80300/0010/Arbeitsplan_Nationalrat_September_2026_bis_Juli_2027.pdf#page=2)
 
 ## Reproduce the analysis
 
@@ -54,7 +54,7 @@ For the adoption date, the code prefers a linked successful vote. Otherwise it u
 | `sensitivity.csv`, `recess_window.csv`, `recess_weeks.csv`, `busiest_days.csv` | Analytical summaries | Budget, election, early COVID and early-coverage checks, final regular sitting weeks and the ten busiest days |
 | `decision_audit.csv`, `benchmark.csv` | Candidate BNR record or published count | Classification, competing dates and date-match status, plus comparisons with selected published Nationalrat counts |
 
-All boxplots use red circles for the whole calendar year of each Nationalrat election (2006, 2008, 2013, 2017, 2019 and 2024) and blue circles for other complete years. The historical boxes include both groups. Gold diamonds mark 2026. The monthly maxima on the two count plots include 2026 and use the latest year in a tie.
+All boxplots use red circles for the whole calendar year of each Nationalrat election (2006, 2008, 2013, 2017, 2019 and 2024) and blue circles for other complete years. The election comparison uses transparent boxes for each group and yellow circles for 2026. Other boxplots combine both groups and use gold diamonds for 2026. The monthly maxima on the two count plots include 2026 and use the latest year in a tie.
 
 Multiple numbered sittings on the same date count as one sitting day. Days with a recorded sitting and zero qualifying decisions stay in the denominator. The calendar counts include unmatched decisions. The rate numerator uses only decisions matched to recorded sitting days. Missing sitting numbers on days with multiple sittings preserve uncertainty about attribution by meeting without affecting daily totals. Weekly dates pair ISO week number with ISO week-year. The first and last weeks can be partial.
 

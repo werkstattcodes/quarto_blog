@@ -115,21 +115,27 @@ boxplot_points <- function(data) {
     )
 }
 
-monthly_boxplot <- function(points, background = NULL, current_size = 3.6, box_width = .56,
-                            median_key = NULL, seasonal_fill = TRUE) {
+monthly_boxplot <- function(points, background = NULL, facet_elections = FALSE) {
   types <- c("Other years", "Nationalrat election year", "2026")
-  box_mapping <- if (seasonal_fill) aes(fill = rush_period) else aes(fill = "Other months")
-  if (!is.null(median_key)) box_mapping$linetype <- median_key
+  boxes <- if (facet_elections) {
+    geom_boxplot(aes(linetype = "Median number of laws passed"), fill = NA, width = .36,
+                 linewidth = .45, outlier.shape = NA, na.rm = TRUE, key_glyph = "path")
+  } else {
+    geom_boxplot(aes(fill = rush_period), width = .56, alpha = .35, linewidth = .45,
+                 outlier.shape = NA, na.rm = TRUE)
+  }
+  current_colour <- if (facet_elections) "#F5C400" else "#172A3C"
+  current_shape <- if (facet_elections) 16 else 23
+  current_size <- if (facet_elections) 2 else 3.6
   ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
     background +
-    geom_boxplot(box_mapping, width = box_width, alpha = .35, linewidth = .45,
-                 outlier.shape = NA, na.rm = TRUE, key_glyph = "path") +
+    boxes +
     geom_point(data = points, aes(x = x, colour = year_type, shape = year_type, size = year_type),
                fill = "#FFD044", stroke = .65, na.rm = TRUE) +
-    scale_colour_manual(NULL, limits = types, values = c("#294C69", "#D43819", "#172A3C")) +
-    scale_shape_manual(NULL, limits = types, values = c(16, 16, 23)) +
+    scale_colour_manual(NULL, limits = types, values = c("#294C69", "#D43819", current_colour)) +
+    scale_shape_manual(NULL, limits = types, values = c(16, 16, current_shape)) +
     scale_size_manual(NULL, limits = types, values = c(1.6, 2, current_size)) +
-    scale_fill_manual(values = plot_colours, guide = "none") +
+    (if (!facet_elections) scale_fill_manual(values = plot_colours, guide = "none")) +
     month_axis +
     scale_y_continuous(expand = expansion(mult = c(.065, .08))) +
     labs(x = NULL, y = NULL) +
@@ -171,12 +177,7 @@ plot_bill_counts <- function(months, measure, title, axis, facet_elections = FAL
     maxima <- semi_join(maxima, selected_peaks, by = join_by(month, year))
   }
   gap <- max(points$value) * .06
-  plot <- monthly_boxplot(
-    points, background, current_size = if (facet_elections) 2.5 else 3.6,
-    box_width = if (facet_elections) .36 else .56,
-    median_key = if (facet_elections) "Median number of laws passed",
-    seasonal_fill = !facet_elections
-  ) +
+  plot <- monthly_boxplot(points, background, facet_elections) +
     geom_segment(data = maxima, aes(x = x, xend = x, yend = value + gap * .6),
                  colour = "#6C7E8F", linewidth = .32) +
     geom_text(data = maxima, aes(x = x, y = value + gap, label = year),
