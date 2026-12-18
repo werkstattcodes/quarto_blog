@@ -116,9 +116,9 @@ boxplot_points <- function(data) {
 }
 
 monthly_boxplot <- function(points, background = NULL, current_size = 3.6, box_width = .56,
-                            median_key = NULL) {
+                            median_key = NULL, seasonal_fill = TRUE) {
   types <- c("Other years", "Nationalrat election year", "2026")
-  box_mapping <- aes(fill = rush_period)
+  box_mapping <- if (seasonal_fill) aes(fill = rush_period) else aes(fill = "Other months")
   if (!is.null(median_key)) box_mapping$linetype <- median_key
   ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
     background +
@@ -174,7 +174,8 @@ plot_bill_counts <- function(months, measure, title, axis, facet_elections = FAL
   plot <- monthly_boxplot(
     points, background, current_size = if (facet_elections) 2.5 else 3.6,
     box_width = if (facet_elections) .36 else .56,
-    median_key = if (facet_elections) "Median number of laws passed"
+    median_key = if (facet_elections) "Median number of laws passed",
+    seasonal_fill = !facet_elections
   ) +
     geom_segment(data = maxima, aes(x = x, xend = x, yend = value + gap * .6),
                  colour = "#6C7E8F", linewidth = .32) +
