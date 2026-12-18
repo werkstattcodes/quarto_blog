@@ -1,7 +1,7 @@
 ---
 title: "The legislative Christmas rush"
 subtitle: "When does the Austrian Parliament pass its laws?"
-description: "A look at the Nationalrat’s annual legislative rhythm, from the summer recess to December, and at how much passes on an average sitting day."
+description: "Austria’s Nationalrat passed 42 laws in three days in December 2026. How unusual was that? A look at when the government tables bills and when MPs pass them."
 author: Roland Schmidt
 date: 2026-12-12
 categories:
@@ -77,44 +77,131 @@ year_end_counts <- bill_months |>
 year_end_range <- function(counts) str_c(range(counts), collapse = "–")
 ```
 
-On 11 December 2026, Austria’s Nationalrat held its last scheduled sitting of the year. Over just three days, from 9 to 11 December, it adopted **`r number(december$decisions)` federal legislative decisions**. The agenda included gambling reform, a tax package and changes to military and civilian service. Was this an unusually busy December, or does the Nationalrat regularly take a large share of its decisions just before Christmas? [Parliament’s preview](https://www.parlament.gv.at/aktuelles/news/Das-passiert-bis-11.-Dezember-im-Parlament) · [Closing remarks at the 114th sitting](https://www.parlament.gv.at/aktuelles/mediathek/XXVIII/NRSITZ/114?DEBATTE=400)
+What caught my eye in [ORF’s account](https://orf.at/stories/3450726/) of the Austrian government’s *Herbst der Ergebnisse* (“autumn of results”) was how much of that autumn came down to three days in December. On 9 December 2026, [Chancellor Christian Stocker](https://www.bundeskanzleramt.gv.at/bundeskanzleramt/nachrichten-der-bundesregierung/2026/12/bundeskanzler-stocker-bundesregierung-hat-herbst-der-ergebnisse-geliefert.html) said the government had put **40 proposals** before Parliament for a vote that week.
 
-A special sitting could still add to the count. I show 2026 as observed through `r format(snapshot$as_of, "%d %B")` and use the `r base$years` complete years from `r sample_years` as the benchmark. [Nationalrat work plan](https://www.parlament.gv.at/dokument/swbrett/80300/0010/Arbeitsplan_Nationalrat_September_2026_bis_Juli_2027.pdf#page=2)
+By the time the Nationalrat closed its [last scheduled sitting of the year](https://www.parlament.gv.at/aktuelles/mediathek/XXVIII/NRSITZ/114?DEBATTE=400) on 11 December, MPs had passed **`r december$decisions` laws in three days**. They voted to [reform military and civilian service](https://www.parlament.gv.at/aktuelles/pk/jahr_2026/pk1211) and to [allow pharmacists to administer vaccines](https://www.parlament.gv.at/aktuelles/pk/jahr_2026/pk1232), among other things. My count includes every federal legislative decision from 9 to 11 December, whoever introduced the proposal.
 
-## From Parliament’s records to the figures
+Is that a lot for December? I wanted to see how those three days compared with previous Decembers and with the rest of the year. If the Nationalrat regularly rushes to finish before Christmas, does it do the same before the summer break?
 
-```{mermaid}
-%%| label: fig-workflow
-%%| echo: false
-%%| fig-width: 6.5
-%%| fig-cap: "From ParlAT and Parliament’s open data to the figures. The 12 December 2026 snapshot covers sittings through 11 December."
-%%{init: {"flowchart": {"diagramPadding": 32}}}%%
-flowchart TD
-  R["<b>get_items()</b><br/>Government bills (RV)"] --> B(["Monthly submissions and adoptions<br/>by election year status"])
-  P["<b>get_legis_periods()</b><br/>Term boundaries"] --> A
-  I["<b>get_items()</b><br/>Nationalrat decision records (BNR)"] --> D["<b>Decision and vote-history JSON</b><br/>Identify federal laws and verify adoption dates"]
-  D --> B
-  M["<b>get_plenary_meetings()</b><br/>Nationalrat plenary sittings"] --> J
-  D --> J["Match legislative decisions<br/>to sitting dates within each term"]
-  M --> T["<b>Sitting-detail JSON</b><br/>Opening and closing times, speech register"]
-  J --> A["Summarise decisions by month and term<br/>and count decisions per sitting day"]
-  J --> H["Split elapsed hours at midnight<br/>Group speeches by the sitting’s opening month"]
-  T --> H
-  A --> G(["Annual cycle and heatmap<br/>Sitting intensity and term comparison"])
-  H --> S(["Sitting-duration and speech boxplots<br/>and decisions per hour"])
+# Just the results, please {.unnumbered}
+
+**December 2026 was busy even by December standards.** Only `r sum(profile_decembers$decisions > december$decisions)` of the `r base$years` previous Decembers saw more laws passed. The two busiest months in the average year were July and December. Together they accounted for **`r pct(summer$mean_share + base$december)`** of annual decisions.
+
+**The peaks in government submissions came a month earlier.** The government typically tabled the most bills in November and June. The 2026 figures run through `r format(snapshot$as_of, "%d %B")`.
+
+```{r}
+#| label: tbl-seasonal-peaks
+#| tbl-cap: "Laws passed from all initiatives and bills tabled by the government. Each historical median covers the same calendar month in 2004–2025."
+bill_months |>
+  filter(month %in% c(6, 7, 11, 12)) |>
+  summarise(
+    `Laws passed (median)` = median(decisions[year < 2026]),
+    `Laws passed (2026)` = decisions[year == 2026],
+    `Bills tabled (median)` = median(submitted[year < 2026]),
+    `Bills tabled (2026)` = submitted[year == 2026],
+    .by = month
+  ) |>
+  arrange(month) |>
+  mutate(Month = month.name[month], .keep = "unused", .before = 1) |>
+  knitr::kable(align = c("l", rep("r", 4)))
 ```
 
-::: {.callout-note collapse="true" appearance="minimal"}
-## The flowchart as text
+::: {layout-ncol="2"}
+![Laws passed in election and non-election years](index_files/figure-html/fig-adopted-bills-by-election-1.png){group="seasonality_results"}
 
-`get_items()` lists government bills by receipt date and Nationalrat decisions by dossier, `get_plenary_meetings()` supplies the sitting calendar, and `get_legis_periods()` gives the term boundaries. I inspected the detail records with `get_item_details()` and `get_plenary_meeting_details()`. The retrieval scripts batch requests to the same Parliament JSON endpoints to identify federal laws, check conflicting adoption dates, and extract sitting times and speeches.
+![Government bills tabled each month](index_files/figure-html/fig-government-bills-1.png){group="seasonality_results"}
 
-Matching laws to sitting dates gives the monthly cycle, the heatmap, the decisions-per-sitting-day figure, and the comparison across legislative periods. The sitting times and speech records give the duration and speech boxplots and, combined with the decision counts, the decisions-per-hour comparison.
+![Average share of the year’s laws passed each month](index_files/figure-html/fig-cycle-1.png){group="seasonality_results"}
+
+![Sitting days and laws passed per sitting day](index_files/figure-html/fig-sittings-1.png){group="seasonality_results"}
 :::
 
-## The legislative year
+**December sittings were busier.** In `r sample_years`, the Nationalrat passed `r rate(base$december_rate)` laws per sitting day in December, compared with `r rate(base$other_month_rate)` in the rest of the year. In December 2026 the figure was `r rate(december$per_sitting_day)`.
 
-December alone accounted for **`r pct(december$share_observed)`** of the `r number(sum(current$decisions))` legislative decisions recorded in 2026. July came second, with `r number(current$decisions[current$month == 7])` decisions.
+# Bills passed by the Nationalrat
+
+From `r results$first_year` to `r results$last_year`, the Nationalrat passed a median of **`r median(profile_decembers$decisions)` laws each December**. The record was `r max(profile_decembers$decisions)` in `r profile_decembers$year[which.max(profile_decembers$decisions)]`. But look at the other end of the December column. Why are several years clustered around just four or five laws?
+
+The red circles mark the six [Nationalrat election years](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html) in the sample. Every election took place in September or October. The blue circles show the other complete years. Each box summarises all `r base$years` complete years.
+
+```{r}
+#| label: fig-adopted-bills
+#| fig-width: 8.6
+#| fig-height: 5.4
+#| fig-cap: "Each circle shows the monthly count of Nationalrat decisions (BNR) adopting federal legislation, regardless of who introduced the bills. The label marks the year with the highest count."
+#| fig-alt: "Red circles mark election years. December counts cluster between four and five in election years, well below most other Decembers. Gold diamonds show 2026."
+plot_bill_counts(bill_months, decisions, "When does the Nationalrat pass its laws?",
+                 "Federal legislative decisions per month") |>
+  with_snapshot_note(snapshot_note, c(adoption_key, "Boxes and circles cover 2004–2025. Years mark monthly maxima."))
+```
+
+## What changes in an election year?
+
+In December of the six election years, the Nationalrat adopted a median of **`r elections$december` laws**, compared with **`r other_years$december`** in the other `r other_years$years` years. Earlier in the year the pattern is more mixed. Both the busiest June (2017) and the busiest July (2024) fell in election years.
+
+```{r}
+#| label: fig-adopted-bills-by-election
+#| fig-width: 8.6
+#| fig-height: 8.4
+#| fig-cap: "Both panels count Nationalrat decisions (BNR) adopting federal laws, including constitutional laws, regardless of who introduced the bills. The boxes cover 16 non-election years above and six election years below. Grey dots show the other group. Yellow circles mark 2026."
+#| fig-alt: "Yellow circles show 2026 in the non-election panel. Each panel shows the other group in light grey. Lawmaking usually peaks in July and December. November and December together saw 4–9 laws in election years and 21–74 in other complete years."
+plot_bill_counts(bill_months, decisions, "When does the Nationalrat pass its laws?",
+                 "Federal legislative decisions per month", facet_elections = TRUE) |>
+  with_snapshot_note(
+    note = c(
+      str_c("Austrian Parliament via {ParlAT}  ·  Last sitting ", format(last_sitting, "%d %b %Y"),
+            "  ·  Data as of ", format(snapshot$as_of, "%d %b %Y")),
+      "Analysis by Roland Schmidt  |  @zoowalk.bsky.social  |  https://werk.statt.codes"
+    ),
+    key = c(adoption_key,
+            "Box labels show medians for 2004–2025. Years mark selected monthly maxima. Grey dots show the other group.")
+  ) +
+  labs(subtitle = str_c(
+    "From 2004 to 2025, lawmaking typically peaked in July and December. ",
+    "In November and December combined, the Nationalrat passed just ",
+    year_end_range(year_end_counts$laws[year_end_counts$election_year]), " laws ",
+    "after each autumn election, compared with ",
+    year_end_range(year_end_counts$laws[!year_end_counts$election_year]), " in non-election years."
+  ))
+```
+
+# Bills tabled by the government
+
+When did those proposals reach Parliament? Take the [bill allowing vaccinations in pharmacies](https://www.parlament.gv.at/gegenstand/XXVIII/I/725). The Nationalrat received it on 17 November and passed it on 11 December. It counts once in November’s submissions and once in December’s adoptions.
+
+The Nationalrat received **`r bill_months$submitted[bill_months$year == 2026 & bill_months$month == 11]` government bills in November** and **`r bill_months$submitted[bill_months$year == 2026 & bill_months$month == 12]` in the first 12 days of December 2026**. The 40 initiatives in the news covered the government’s agenda for the final sittings. The two monthly series alone cannot tell us how many of those initiatives passed.
+
+| Measure | [Laws adopted](#fig-adopted-bills-by-election) | [Government bills submitted](#fig-government-bills) |
+|:---|:---|:---|
+| Unit | One Nationalrat decision adopting federal legislation | One government bill submitted to the Nationalrat |
+| Origin | Any route, including government bills, proposals from MPs, committees or the Bundesrat, and popular initiatives | Federal government only |
+| Date | Adoption by the Nationalrat | Receipt by the Nationalrat |
+| Must it pass? | Yes, in the Nationalrat | No, regardless of the eventual outcome |
+| ParlAT code | `BNR` (*Beschluss des Nationalrates*) | `RV` (*Regierungsvorlage*) |
+
+: Both charts cover federal legislation, including constitutional laws. {#tbl-adoptions-submissions tbl-colwidths="[22,41,37]"}
+
+A ministry can draft a proposal (*Ministerialentwurf*). It enters the submissions chart only when the cabinet approves it and the government submits it to the Nationalrat as a *Regierungsvorlage*. [How Austria’s Parliament classifies legislative initiatives](https://www.parlament.gv.at/verstehen/gesetzgebung/gesetzesinitiativen)
+
+```{r}
+#| label: fig-government-bills
+#| fig-width: 8.6
+#| fig-height: 5.4
+#| fig-cap: "Government bills (RV, Regierungsvorlagen) by month of receipt in the Nationalrat, regardless of whether they later passed. December 2011 and December 2026 tied at nine bills. The label shows the more recent year."
+#| fig-alt: "Government submissions generally peak in June and November. The red election-year circles sit near zero in November. The gold diamond for November 2026 marks 27 bills."
+plot_bill_counts(bill_months, submitted, "When does the government submit bills to the Nationalrat?",
+                 "Government bills submitted per month") |>
+  with_snapshot_note(str_c("Austrian Parliament via ParlAT  ·  Bills received through ",
+                           format(snapshot$as_of, "%d %b %Y")),
+                     c("Government bills (RV, Regierungsvorlagen) by date of receipt in the Nationalrat, regardless of outcome.",
+                       "Years mark monthly maxima. December 2011 and 2026 tied."))
+```
+
+The election-year slowdown is already visible in November’s submissions. The government submitted a median of **`r elections$november` bill** in election years and **`r other_years$november` bills** in other years. With six elections, all in autumn, these comparisons alone cannot tell us how much of the difference the election itself explains.
+
+# The legislative year
+
+How much of a year’s lawmaking fits into those three December days? They accounted for **`r pct(december$share_observed)`** of the `r number(sum(current$decisions))` legislative decisions recorded in 2026. July came second, with `r number(current$decisions[current$month == 7])` decisions.
 
 Across `r sample_years`, the Nationalrat adopted `r number(base$decisions)` legislative decisions in this dataset. In the average year, June and July together accounted for **`r pct(base$june_july)`** of decisions and November and December for **`r pct(base$nov_dec)`**. I first calculate each month’s share of its own year’s output, then average the shares so that busy years carry the same weight as quieter ones.
 
@@ -161,7 +248,7 @@ cat("</div>\n")
 
 </details>
 
-## More sitting days or busier sitting days?
+# More sitting days or busier sitting days?
 
 The Nationalrat sat on **`r december$sitting_days` days** in December 2026, close to the historical December average of `r rate(profile$mean_sitting_days[profile$month == 12])`. What stood out was the workload on those days. The Nationalrat adopted **`r rate(december$per_sitting_day)` decisions per day**.
 
@@ -175,7 +262,7 @@ Pooling all complete years, December accounted for **`r pct(base$december_pooled
 plot_sitting_intensity(profile, current) |> with_snapshot_note(snapshot_note, bar_key)
 ```
 
-### Longer sittings or more decisions per hour?
+## Longer sittings or more decisions per hour?
 
 Sitting days ran longer in July, and numbered sittings averaged more contributions. A typical July sitting day lasted `r rate(july_clock$median_hours)` hours, compared with `r rate(other_clock$median_hours)` in months other than July and December. December’s typical sitting day lasted `r rate(december_clock$median_hours)` hours. Both peaks still stand out once I divide the decisions by elapsed sitting time.
 
@@ -250,7 +337,7 @@ sittings$clock_coverage_by_month |>
 
 </details>
 
-### The last sitting weeks before the breaks
+## The last sitting weeks before the breaks
 
 The dates of the last sittings before a break vary from year to year. As a second check, I took the last two ISO weeks with a regular sitting in June–July and in November–December of each year, using the weeks observed so far for 2026. The table counts recorded sitting days within those weeks and the corresponding month bands. This uses the sitting calendar to choose the windows, independently of the volume of decisions. Parliament’s ordinary session follows a September-to-July schedule. Christmas is a break in the sitting calendar within that session. [Parliament’s explanation of the session calendar](https://www.parlament.gv.at/verstehen/nationalrat/aufgaben/index.html)
 
@@ -285,7 +372,7 @@ results$busiest_days |>
 
 The busiest day of the December 2026 run was `r format(busiest_december$date, "%d %B")`, with `r busiest_december$n_legislative_decisions` decisions. It fell just short of the `r min(results$busiest_days$n_legislative_decisions)` decisions needed to make the top ten.
 
-## Does the pattern change?
+# How does the pattern vary across legislative periods?
 
 The June–July and November–December shares vary across legislative periods. These are shares of all observed decisions within each term. Even completed terms begin and end in different months, and the figures for the ongoing XXVIII term include all `r december$decisions` decisions from December 2026. The differences combine the annual rhythm with election timing and the length of each term. The XXII period also has incomplete decision coverage for 2003.
 
@@ -318,81 +405,6 @@ results$period_profile |>
 
 </details>
 
-## What changes in an election year?
-
-The six Nationalrat elections in this sample all took place in September or October. The red circles on the left of each month show election years. The blue circles on the right show the other complete years. In the first chart, each box includes all 22 complete years. [Interior Ministry election archive](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html)
-
-```{r}
-#| label: fig-adopted-bills
-#| fig-width: 8.6
-#| fig-height: 5.4
-#| fig-cap: "Each circle shows the monthly count of Nationalrat decisions (BNR) adopting federal legislation, regardless of who introduced the bills. The label marks the year with the highest count."
-#| fig-alt: "Red circles mark election years. December counts cluster between four and five in election years, well below most other Decembers. Gold diamonds show 2026."
-plot_bill_counts(bill_months, decisions, "When does the Nationalrat pass its laws?",
-                 "Federal legislative decisions per month") |>
-  with_snapshot_note(snapshot_note, c(adoption_key, "Boxes and circles cover 2004–2025. Years mark monthly maxima."))
-```
-
-In December of the six election years, the Nationalrat adopted a median of **`r elections$december` laws**, compared with **`r other_years$december`** in the other `r other_years$years` years. Earlier in the year the pattern is more mixed. Both the busiest June (2017) and the busiest July (2024) fell in election years.
-
-```{r}
-#| label: fig-adopted-bills-by-election
-#| fig-width: 8.6
-#| fig-height: 8.4
-#| fig-cap: "Both panels count Nationalrat decisions (BNR) adopting federal laws, including constitutional laws, regardless of who introduced the bills. The boxes cover 16 non-election years above and six election years below. Grey dots show the other group. Yellow circles mark 2026."
-#| fig-alt: "Yellow circles show 2026 in the non-election panel. Each panel shows the other group in light grey. Lawmaking usually peaks in July and December. November and December together saw 4–9 laws in election years and 21–74 in other complete years."
-plot_bill_counts(bill_months, decisions, "When does the Nationalrat pass its laws?",
-                 "Federal legislative decisions per month", facet_elections = TRUE) |>
-  with_snapshot_note(
-    note = c(
-      str_c("Austrian Parliament via {ParlAT}  ·  Last sitting ", format(last_sitting, "%d %b %Y"),
-            "  ·  Data as of ", format(snapshot$as_of, "%d %b %Y")),
-      "Analysis by Roland Schmidt  |  @zoowalk.bsky.social  |  https://werk.statt.codes"
-    ),
-    key = c(adoption_key,
-            "Box labels show medians for 2004–2025. Years mark selected monthly maxima. Grey dots show the other group.")
-  ) +
-  labs(subtitle = str_c(
-    "From 2004 to 2025, lawmaking typically peaked in July and December. ",
-    "In November and December combined, the Nationalrat passed just ",
-    year_end_range(year_end_counts$laws[year_end_counts$election_year]), " laws ",
-    "after each autumn election, compared with ",
-    year_end_range(year_end_counts$laws[!year_end_counts$election_year]), " in non-election years."
-  ))
-```
-
-### Does the autumn slowdown start before the vote?
-
-I also looked at when the government submitted its bills. Suppose the Nationalrat receives a government bill in November and passes it in December. The submission counts in November and the adoption in December. If MPs introduce the same proposal instead, only the December vote appears in these charts.
-
-| Measure | [Laws adopted](#fig-adopted-bills-by-election) | [Government bills submitted](#fig-government-bills) |
-|:---|:---|:---|
-| Unit | One Nationalrat decision adopting federal legislation | One government bill submitted to the Nationalrat |
-| Origin | Any route, including government bills, proposals from MPs, committees or the Bundesrat, and popular initiatives | Federal government only |
-| Date | Adoption by the Nationalrat | Receipt by the Nationalrat |
-| Must it pass? | Yes, in the Nationalrat | No, regardless of the eventual outcome |
-| ParlAT code | `BNR` (*Beschluss des Nationalrates*) | `RV` (*Regierungsvorlage*) |
-
-: Both charts cover federal legislation, including constitutional laws. {#tbl-adoptions-submissions tbl-colwidths="[22,41,37]"}
-
-A ministry can draft a proposal (*Ministerialentwurf*). It enters the submissions chart only when the cabinet approves it and the government submits it to the Nationalrat as a *Regierungsvorlage*. [How Austria’s Parliament classifies legislative initiatives](https://www.parlament.gv.at/verstehen/gesetzgebung/gesetzesinitiativen)
-
-```{r}
-#| label: fig-government-bills
-#| fig-width: 8.6
-#| fig-height: 5.4
-#| fig-cap: "Government bills (RV, Regierungsvorlagen) by month of receipt in the Nationalrat, regardless of whether they later passed. December 2011 and December 2026 tied at nine bills. The label shows the more recent year."
-#| fig-alt: "Government submissions generally peak in June and November. The red election-year circles sit near zero in November. The gold diamond for November 2026 marks 27 bills."
-plot_bill_counts(bill_months, submitted, "When does the government submit bills to the Nationalrat?",
-                 "Government bills submitted per month") |>
-  with_snapshot_note(str_c("Austrian Parliament via ParlAT  ·  Bills received through ",
-                           format(snapshot$as_of, "%d %b %Y")),
-                     c("Government bills (RV, Regierungsvorlagen) by date of receipt in the Nationalrat, regardless of outcome.",
-                       "Years mark monthly maxima. December 2011 and 2026 tied."))
-```
-
-The gap is already visible in November. The government submitted a median of **`r elections$november` bill** in election years and **`r other_years$november` bills** in other years. With six elections, all in autumn, these comparisons alone cannot tell us how much of the difference the election itself explains.
-
 ## Budget legislation, elections and COVID
 
 Budget votes could create a peak even if other decisions were spread more evenly. The narrow check drops finance acts, budget frameworks and accompanying legislation identified from titles or the Parliament’s federal-budget keywords. The broader check also drops every record tagged *Budget und Finanzen*. I reran the analysis without Nationalrat election years and, separately, without 2020–2021. Both sets of years are included in the main figures. In the budget checks, the sitting calendar stays the same, including days whose remaining output becomes zero. [Interior Ministry election archive](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html)
@@ -412,14 +424,47 @@ In December 2026, the broader budget check leaves **`r current_nonbudget` of `r 
 
 Across the historical sample, December still averaged `r rate(broad_budget$december_rate)` decisions per sitting day after excluding the broader budget and finance category, compared with `r rate(broad_budget$other_month_rate)` elsewhere in the calendar. The gap also persists when election years or the early COVID years are removed. Adding the undercovered year 2003 makes little difference to the seasonal shares.
 
+# What the calendar can tell us
+
+There is a Christmas rush, and July is just as striking. The Nationalrat tends to pass more laws on each sitting day in both months. The exception is December in autumn election years, when very few laws pass.
+
+Does a busy December mean MPs rushed the bills through? A vote tells us when the process ended in the Nationalrat. To measure how quickly it moved, we would need to follow each bill from introduction through committee to the final vote.
+
+# From Parliament’s records to the figures
+
+```{mermaid}
+%%| label: fig-workflow
+%%| echo: false
+%%| fig-width: 6.5
+%%| fig-cap: "From ParlAT and Parliament’s open data to the figures. The 12 December 2026 snapshot covers sittings through 11 December."
+%%{init: {"flowchart": {"diagramPadding": 32}}}%%
+flowchart TD
+  R["<b>get_items()</b><br/>Government bills (RV)"] --> B(["Monthly submissions and adoptions<br/>by election year status"])
+  P["<b>get_legis_periods()</b><br/>Term boundaries"] --> A
+  I["<b>get_items()</b><br/>Nationalrat decision records (BNR)"] --> D["<b>Decision and vote-history JSON</b><br/>Identify federal laws and verify adoption dates"]
+  D --> B
+  M["<b>get_plenary_meetings()</b><br/>Nationalrat plenary sittings"] --> J
+  D --> J["Match legislative decisions<br/>to sitting dates within each term"]
+  M --> T["<b>Sitting-detail JSON</b><br/>Opening and closing times, speech register"]
+  J --> A["Summarise decisions by month and term<br/>and count decisions per sitting day"]
+  J --> H["Split elapsed hours at midnight<br/>Group speeches by the sitting’s opening month"]
+  T --> H
+  A --> G(["Annual cycle and heatmap<br/>Sitting intensity and term comparison"])
+  H --> S(["Sitting-duration and speech boxplots<br/>and decisions per hour"])
+```
+
+::: {.callout-note collapse="true" appearance="minimal"}
+## The flowchart as text
+
+`get_items()` lists government bills by receipt date and Nationalrat decisions by dossier, `get_plenary_meetings()` supplies the sitting calendar, and `get_legis_periods()` gives the term boundaries. I inspected the detail records with `get_item_details()` and `get_plenary_meeting_details()`. The retrieval scripts batch requests to the same Parliament JSON endpoints to identify federal laws, check conflicting adoption dates, and extract sitting times and speeches.
+
+Matching laws to sitting dates gives the monthly cycle, the heatmap, the decisions-per-sitting-day figure, and the comparison across legislative periods. The sitting times and speech records give the duration and speech boxplots and, combined with the decision counts, the decisions-per-hour comparison.
+:::
+
 ## What counts as a legislative decision?
 
 One observation is one unique Nationalrat `BNR` dossier for an adopted federal or federal constitutional law. A package counts once even if it amends several statutes. The wider `BNR` filter also picks up other parliamentary decisions. Even the narrower `BNR` document type includes treaty approvals and federal–state agreements, so I use the official decision description and check unresolved records against linked votes. I exclude repeat votes explicitly labelled *Beharrungsbeschluss*. The unit is Nationalrat adoption. Promulgation and the final outcome after Bundesrat involvement are separate events. [Parliament’s decision dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/beschluesse) · [The legislative procedure in the Nationalrat](https://www.parlament.gv.at/verstehen/gesetzgebung/weg-eines-gesetzes/nationalrat)
 
 The open-data decision series starts in the XXII legislative period. For 2003, the reconstructed series contains `r coverage_2003$reconstructed` decisions against `r coverage_2003$published` in Parliament’s published tally. The historical comparison therefore uses January `r results$first_year` through December `r results$last_year`. The other five benchmark counts match Parliament’s published totals, including 140 decisions in 2024 and 108 in 2025. [The XXII-period tally](https://www.parlament.gv.at/dokument/archiv/01ParlTransparent07-06.pdf#page=14)
 
-The 2026 figures use data through `r format(snapshot$as_of, "%d %B %Y")`. When available, a linked successful third-reading date takes precedence. Otherwise I use the date in the decision heading or the Nationalrat stage, checking the dates against the sitting calendar. The records include multi-day sittings, and some historical dossiers use the filing date as the Nationalrat stage date. `r if (unmatched == 0L) "Every decision in the main sample matched a recorded sitting date in its legislative period." else str_c(number(unmatched), " decisions in the main sample have no matching sitting date. They contribute to monthly output and are excluded from sitting-day rates.")` [Parliament’s plenary dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/plenarsitzungen)
-
-## What the calendar can tell us
-
-December 2026 followed a familiar pattern, but the peak was especially high. The Nationalrat adopted `r rate(december$per_sitting_day)` decisions per sitting day, against the historical December average of `r rate(base$december_rate)`. Across the longer series, July stands out alongside December. The calendar tells us when the work reaches the floor. Measuring the time a bill spends in the process would require a separate linkage from introduction and committee action to the successful vote. The December agenda illustrates why that matters. One decision can cover a wide tax package, while several decisions can amend individual laws. Here, each vote’s place in the calendar and the number of decisions per sitting day are the measures of legislative activity.
+The 2026 figures use data through `r format(snapshot$as_of, "%d %B %Y")`. The [Nationalrat work plan](https://www.parlament.gv.at/dokument/swbrett/80300/0010/Arbeitsplan_Nationalrat_September_2026_bis_Juli_2027.pdf#page=2) ended with the 11 December sitting. A later special sitting would fall outside this snapshot. When available, a linked successful third-reading date takes precedence. Otherwise I use the date in the decision heading or the Nationalrat stage, checking the dates against the sitting calendar. The records include multi-day sittings, and some historical dossiers use the filing date as the Nationalrat stage date. `r if (unmatched == 0L) "Every decision in the main sample matched a recorded sitting date in its legislative period." else str_c(number(unmatched), " decisions in the main sample have no matching sitting date. They contribute to monthly output and are excluded from sitting-day rates.")` [Parliament’s plenary dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/plenarsitzungen)
