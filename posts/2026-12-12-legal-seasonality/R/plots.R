@@ -173,7 +173,7 @@ plot_bill_counts <- function(months, measure, title, axis, facet_elections = FAL
   gap <- max(points$value) * .06
   plot <- monthly_boxplot(
     points, background, current_size = if (facet_elections) 2.5 else 3.6,
-    box_width = if (facet_elections) .46 else .56,
+    box_width = if (facet_elections) .36 else .56,
     median_key = if (facet_elections) "Median number of laws passed"
   ) +
     geom_segment(data = maxima, aes(x = x, xend = x, yend = value + gap * .6),
