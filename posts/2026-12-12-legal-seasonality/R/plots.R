@@ -115,7 +115,7 @@ boxplot_points <- function(data) {
     )
 }
 
-monthly_boxplot <- function(points, background = NULL) {
+monthly_boxplot <- function(points, background = NULL, current_size = 3.6) {
   types <- c("Other years", "Nationalrat election year", "2026")
   ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
     background +
@@ -125,7 +125,7 @@ monthly_boxplot <- function(points, background = NULL) {
                fill = "#FFD044", stroke = .65, na.rm = TRUE) +
     scale_colour_manual(NULL, limits = types, values = c("#294C69", "#D43819", "#172A3C")) +
     scale_shape_manual(NULL, limits = types, values = c(16, 16, 23)) +
-    scale_size_manual(NULL, limits = types, values = c(1.6, 2, 3.6)) +
+    scale_size_manual(NULL, limits = types, values = c(1.6, 2, current_size)) +
     scale_fill_manual(values = plot_colours, guide = "none") +
     month_axis +
     scale_y_continuous(expand = expansion(mult = c(.065, .08))) +
@@ -152,7 +152,7 @@ plot_bill_counts <- function(months, measure, title, axis, facet_elections = FAL
     arrange(desc(year)) |>
     slice_max(value, by = c(month, any_of("election_group")), with_ties = FALSE)
   gap <- max(points$value) * .06
-  plot <- monthly_boxplot(points, background) +
+  plot <- monthly_boxplot(points, background, current_size = if (facet_elections) 2.5 else 3.6) +
     geom_segment(data = maxima, aes(x = x, xend = x, yend = value + gap * .6),
                  colour = "#6C7E8F", linewidth = .32) +
     geom_text(data = maxima, aes(x = x, y = value + gap, label = year),
@@ -160,7 +160,16 @@ plot_bill_counts <- function(months, measure, title, axis, facet_elections = FAL
     labs(title = title, y = axis)
 
   if (facet_elections) {
+    # Place the median at the end of the line opposite the coloured circles.
+    medians <- points |>
+      filter(year < 2026) |>
+      summarise(value = median(value), .by = c(month, election_group, election_year)) |>
+      mutate(x = month + if_else(election_year, .12, -.13),
+             align = if_else(election_year, 0, 1))
     plot <- plot +
+      geom_label(data = medians, aes(x = x, label = value, hjust = align), size = 3.1,
+                 label.padding = grid::unit(.08, "lines"), linewidth = 0,
+                 fontface = "bold", colour = "#172A3C", fill = "white") +
       facet_wrap(vars(election_group), ncol = 1, axes = "all_x") +
       theme(strip.text = element_text(hjust = 0, face = "bold"))
   }
