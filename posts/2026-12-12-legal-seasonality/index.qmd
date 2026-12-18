@@ -42,6 +42,7 @@ last_sitting <- max(tables$meetings$date)
 snapshot_note <- str_c("Nationalrat  ·  Last sitting: ", format(last_sitting, "%d %b %Y"),
                        "  ·  Data as of ", format(snapshot$as_of, "%d %b %Y"))
 bar_key <- "Bars show 2004–2025. Gold diamonds show 2026."
+adoption_key <- "Each BNR (Beschluss des Nationalrates) adopting federal legislation counts once, regardless of the bill’s origin."
 profile_decembers <- filter(results$monthly, full_year, month == 12)
 calendar_rank <- results$monthly |>
   filter(full_year) |>
@@ -321,11 +322,11 @@ The six Nationalrat elections in this sample all took place in September or Octo
 #| label: fig-adopted-bills
 #| fig-width: 8.6
 #| fig-height: 5.4
-#| fig-cap: "Each circle shows one month’s count of federal legislative decisions. The year above each month identifies its maximum."
+#| fig-cap: "Each circle shows the monthly count of Nationalrat decisions (BNR) adopting federal legislation, regardless of who introduced the bills. The label marks the year with the highest count."
 #| fig-alt: "Red circles mark election years. December counts cluster between four and five in election years, well below most other Decembers. Gold diamonds show 2026."
 plot_bill_counts(bill_months, decisions, "When does the Nationalrat pass its laws?",
                  "Federal legislative decisions per month") |>
-  with_snapshot_note(snapshot_note, "Boxes and circles cover 2004–2025. Years mark monthly maxima.")
+  with_snapshot_note(snapshot_note, c(adoption_key, "Boxes and circles cover 2004–2025. Years mark monthly maxima."))
 ```
 
 In December of the six election years, the Nationalrat adopted a median of **`r elections$december` laws**, compared with **`r other_years$december`** in the other `r other_years$years` years. Earlier in the year the pattern is more mixed. Both the busiest June (2017) and the busiest July (2024) fell in election years.
@@ -334,7 +335,7 @@ In December of the six election years, the Nationalrat adopted a median of **`r 
 #| label: fig-adopted-bills-by-election
 #| fig-width: 8.6
 #| fig-height: 8.4
-#| fig-cap: "Monthly legislative decisions on a common scale. The upper boxes summarise 16 non-election years and the lower boxes summarise six election years. Light grey dots show the other group’s observations. Gold diamonds mark 2026 in the upper panel."
+#| fig-cap: "Both panels count Nationalrat decisions (BNR) adopting federal laws, including constitutional laws, regardless of who introduced the bills. The boxes cover 16 non-election years above and six election years below. Grey dots show the other group. Gold diamonds mark 2026."
 #| fig-alt: "Each panel shows the other group in light grey. Non-election years peak in July and December. Election years have a wider range in July and only four or five decisions each December."
 plot_bill_counts(bill_months, decisions, "When does the Nationalrat pass its laws?",
                  "Federal legislative decisions per month", facet_elections = TRUE) |>
@@ -344,7 +345,8 @@ plot_bill_counts(bill_months, decisions, "When does the Nationalrat pass its law
             "  ·  Data as of ", format(snapshot$as_of, "%d %b %Y")),
       "Analysis by Roland Schmidt  |  @zoowalk.bsky.social  |  https://werk.statt.codes"
     ),
-    key = "Grey dots show the other group. Boxes cover 2004–2025. Labels mark monthly maxima (latest year for ties)."
+    key = c(adoption_key,
+            "Grey dots show the other group. Boxes cover 2004–2025. Labels mark monthly maxima (latest year for ties).")
   )
 ```
 
@@ -354,13 +356,14 @@ How far back can we see the autumn slowdown? I counted each government bill (*Re
 #| label: fig-government-bills
 #| fig-width: 8.6
 #| fig-height: 5.4
-#| fig-cap: "Government bills by month of receipt. December 2011 and December 2026 tied at nine bills. The label shows the more recent year."
+#| fig-cap: "Government bills (RV, Regierungsvorlagen) by month of receipt in the Nationalrat, regardless of whether they later passed. December 2011 and December 2026 tied at nine bills. The label shows the more recent year."
 #| fig-alt: "Government submissions generally peak in June and November. The red election-year circles sit near zero in November. The gold diamond for November 2026 marks 27 bills."
 plot_bill_counts(bill_months, submitted, "When does the government submit bills to the Nationalrat?",
                  "Government bills submitted per month") |>
   with_snapshot_note(str_c("Austrian Parliament via ParlAT  ·  Bills received through ",
                            format(snapshot$as_of, "%d %b %Y")),
-                     "Years mark monthly maxima. December 2011 and 2026 tied.")
+                     c("Government bills (RV, Regierungsvorlagen) by date of receipt in the Nationalrat, regardless of outcome.",
+                       "Years mark monthly maxima. December 2011 and 2026 tied."))
 ```
 
 The gap is already visible in November. The government submitted a median of **`r elections$november` bill** in election years and **`r other_years$november` bills** in other years. With six elections, all in autumn, these comparisons alone cannot tell us how much of the difference the election itself explains.
