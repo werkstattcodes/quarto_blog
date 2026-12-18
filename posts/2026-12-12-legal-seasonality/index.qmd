@@ -315,7 +315,7 @@ results$period_profile |>
 
 ## What changes in an election year?
 
-The six Nationalrat elections in this sample all took place in September or October. The red circles on the left of each month show election years. The blue circles on the right show the other complete years. The boxes still include all 22 complete years. [Interior Ministry election archive](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html)
+The six Nationalrat elections in this sample all took place in September or October. The red circles on the left of each month show election years. The blue circles on the right show the other complete years. In the first chart, each box includes all 22 complete years. [Interior Ministry election archive](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html)
 
 ```{r}
 #| label: fig-adopted-bills
@@ -329,6 +329,17 @@ plot_bill_counts(bill_months, decisions, "When does the Nationalrat pass its law
 ```
 
 In December of the six election years, the Nationalrat adopted a median of **`r elections$december` laws**, compared with **`r other_years$december`** in the other `r other_years$years` years. Earlier in the year the pattern is more mixed. Both the busiest June (2017) and the busiest July (2024) fell in election years.
+
+```{r}
+#| label: fig-adopted-bills-by-election
+#| fig-width: 8.6
+#| fig-height: 8.4
+#| fig-cap: "Monthly legislative decisions on a common scale. The upper boxes summarise 16 non-election years and the lower boxes summarise six election years. Gold diamonds show 2026 separately."
+#| fig-alt: "The upper panel shows peaks in July and December in non-election years. The lower panel shows a wider range in July and only four or five decisions each December in election years."
+plot_bill_counts(bill_months, decisions, "When does the Nationalrat pass its laws?",
+                 "Federal legislative decisions per month", facet_elections = TRUE) |>
+  with_snapshot_note(snapshot_note, "Boxes cover 2004–2025. Years mark monthly maxima within each panel. Ties use the latest year.")
+```
 
 How far back can we see the autumn slowdown? I counted each government bill (*Regierungsvorlage*) when it reached the Nationalrat, regardless of whether it later passed. The adoption chart covers laws from all parliamentary routes, so the two series describe different stages and groups of bills.
 

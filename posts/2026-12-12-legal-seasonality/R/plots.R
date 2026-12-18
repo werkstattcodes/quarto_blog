@@ -133,21 +133,33 @@ monthly_boxplot <- function(points) {
     theme(legend.margin = margin(0, 0, 0, 0))
 }
 
-plot_bill_counts <- function(months, measure, title, axis) {
+plot_bill_counts <- function(months, measure, title, axis, facet_elections = FALSE) {
   points <- months |>
     mutate(value = {{ measure }}) |>
     boxplot_points()
-  # One label per month. A tied maximum is labelled with the latest year.
+  if (facet_elections) {
+    points <- points |>
+      mutate(election_group = factor(election_year, levels = c(FALSE, TRUE),
+                                     labels = c("Non-election years", "Election years")))
+  }
+  # Label the most recent maximum within each month and panel.
   maxima <- points |>
     arrange(desc(year)) |>
-    slice_max(value, by = month, with_ties = FALSE)
+    slice_max(value, by = c(month, any_of("election_group")), with_ties = FALSE)
   gap <- max(points$value) * .06
-  monthly_boxplot(points) +
+  plot <- monthly_boxplot(points) +
     geom_segment(data = maxima, aes(x = x, xend = x, yend = value + gap * .6),
                  colour = "#6C7E8F", linewidth = .32) +
     geom_text(data = maxima, aes(x = x, y = value + gap, label = year),
               colour = "#18334B", size = 3.2, fontface = "bold") +
     labs(title = title, y = axis)
+
+  if (facet_elections) {
+    plot <- plot +
+      facet_wrap(vars(election_group), ncol = 1, axes = "all_x") +
+      theme(strip.text = element_text(hjust = 0, face = "bold"))
+  }
+  plot
 }
 
 plot_sitting_speeches <- function(year_month) {
