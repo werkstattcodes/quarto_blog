@@ -71,6 +71,10 @@ election_comparison <- bill_months |>
             november = median(submitted[month == 11]), .by = election_year)
 elections <- filter(election_comparison, election_year)
 other_years <- filter(election_comparison, !election_year)
+year_end_counts <- bill_months |>
+  filter(year <= results$last_year, month %in% 11:12) |>
+  summarise(laws = sum(decisions), .by = c(year, election_year))
+year_end_range <- function(counts) str_c(range(counts), collapse = "–")
 ```
 
 On 11 December 2026, Austria’s Nationalrat held its last scheduled sitting of the year. Over just three days, from 9 to 11 December, it adopted **`r number(december$decisions)` federal legislative decisions**. The agenda included gambling reform, a tax package and changes to military and civilian service. Was this an unusually busy December, or does the Nationalrat regularly take a large share of its decisions just before Christmas? [Parliament’s preview](https://www.parlament.gv.at/aktuelles/news/Das-passiert-bis-11.-Dezember-im-Parlament) · [Closing remarks at the 114th sitting](https://www.parlament.gv.at/aktuelles/mediathek/XXVIII/NRSITZ/114?DEBATTE=400)
@@ -336,7 +340,7 @@ In December of the six election years, the Nationalrat adopted a median of **`r 
 #| fig-width: 8.6
 #| fig-height: 8.4
 #| fig-cap: "Both panels count Nationalrat decisions (BNR) adopting federal laws, including constitutional laws, regardless of who introduced the bills. The boxes cover 16 non-election years above and six election years below. Grey dots show the other group. Gold diamonds mark 2026."
-#| fig-alt: "Each panel shows the other group in light grey. Non-election years peak in July and December. Election years have a wider range in July and only four or five decisions each December."
+#| fig-alt: "Each panel shows the other group in light grey. Lawmaking usually peaks in July and December. November and December together saw 4–9 laws in election years and 21–74 in other complete years."
 plot_bill_counts(bill_months, decisions, "When does the Nationalrat pass its laws?",
                  "Federal legislative decisions per month", facet_elections = TRUE) |>
   with_snapshot_note(
@@ -348,7 +352,13 @@ plot_bill_counts(bill_months, decisions, "When does the Nationalrat pass its law
     key = c(adoption_key,
             "Grey dots show the other group. Boxes cover 2004–2025. Labels mark monthly maxima (latest year for ties).")
   ) +
-  labs(subtitle = "Federal laws adopted each month in election and non-election years, 2004–2026")
+  labs(subtitle = str_c(
+    "From 2004 to 2025, lawmaking typically peaked in July and December.\n",
+    "In November and December combined, the Nationalrat passed just ",
+    year_end_range(year_end_counts$laws[year_end_counts$election_year]), " laws\n",
+    "after each autumn election, compared with ",
+    year_end_range(year_end_counts$laws[!year_end_counts$election_year]), " in non-election years."
+  ))
 ```
 
 How far back can we see the autumn slowdown? I counted each government bill (*Regierungsvorlage*) when it reached the Nationalrat, regardless of whether it later passed. The adoption chart covers laws from all parliamentary routes, so the two series describe different stages and groups of bills.
