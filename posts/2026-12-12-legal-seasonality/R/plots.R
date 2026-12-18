@@ -115,11 +115,11 @@ boxplot_points <- function(data) {
     )
 }
 
-monthly_boxplot <- function(points, background = NULL, current_size = 3.6) {
+monthly_boxplot <- function(points, background = NULL, current_size = 3.6, box_width = .56) {
   types <- c("Other years", "Nationalrat election year", "2026")
   ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
     background +
-    geom_boxplot(aes(fill = rush_period), width = .56, alpha = .35, linewidth = .45,
+    geom_boxplot(aes(fill = rush_period), width = box_width, alpha = .35, linewidth = .45,
                  outlier.shape = NA, na.rm = TRUE) +
     geom_point(data = points, aes(x = x, colour = year_type, shape = year_type, size = year_type),
                fill = "#FFD044", stroke = .65, na.rm = TRUE) +
@@ -140,6 +140,8 @@ plot_bill_counts <- function(months, measure, title, axis, facet_elections = FAL
     boxplot_points()
   background <- NULL
   if (facet_elections) {
+    # Leave a gap between months for the median values.
+    points <- mutate(points, x = month + .72 * (x - month))
     # Omitting the facet column repeats the same observations behind both groups.
     background <- geom_point(data = points, aes(x = x), colour = "#C4C9CE",
                              size = 1.55, show.legend = FALSE)
@@ -152,11 +154,12 @@ plot_bill_counts <- function(months, measure, title, axis, facet_elections = FAL
     arrange(desc(year)) |>
     slice_max(value, by = c(month, any_of("election_group")), with_ties = FALSE)
   gap <- max(points$value) * .06
-  plot <- monthly_boxplot(points, background, current_size = if (facet_elections) 2.5 else 3.6) +
+  plot <- monthly_boxplot(points, background, current_size = if (facet_elections) 2.5 else 3.6,
+                          box_width = if (facet_elections) .46 else .56) +
     geom_segment(data = maxima, aes(x = x, xend = x, yend = value + gap * .6),
                  colour = "#6C7E8F", linewidth = .32) +
     geom_text(data = maxima, aes(x = x, y = value + gap, label = year),
-              colour = "#18334B", size = 3.2, fontface = "bold") +
+              colour = "#18334B", size = 3.2, fontface = if (facet_elections) "plain" else "bold") +
     labs(title = title, y = axis)
 
   if (facet_elections) {
@@ -164,12 +167,11 @@ plot_bill_counts <- function(months, measure, title, axis, facet_elections = FAL
     medians <- points |>
       filter(year < 2026) |>
       summarise(value = median(value), .by = c(month, election_group, election_year)) |>
-      mutate(x = month + if_else(election_year, .12, -.13),
+      mutate(x = month + if_else(election_year, .265, -.265),
              align = if_else(election_year, 0, 1))
     plot <- plot +
-      geom_label(data = medians, aes(x = x, label = value, hjust = align), size = 3.1,
-                 label.padding = grid::unit(.08, "lines"), linewidth = 0,
-                 fontface = "bold", colour = "#172A3C", fill = "white") +
+      geom_text(data = medians, aes(x = x, label = value, hjust = align),
+                size = 3, fontface = "bold", colour = "#172A3C") +
       facet_wrap(vars(election_group), ncol = 1, axes = "all_x") +
       theme(strip.text = element_text(hjust = 0, face = "bold"))
   }
