@@ -6,6 +6,9 @@ source("R/plots.R")
 source("R/sitting_analysis.R")
 
 snapshot <- readRDS("data/raw/parliament.rds")
+# In GP XXII–XXVIII the new term always began in the election year.
+election_years <- unique(lubridate::year(snapshot$period_dates$date_start))
+stopifnot(!anyNA(election_years))
 evidence <- readRDS("data/raw/vote-evidence.rds")
 stopifnot(identical(attr(evidence, "snapshot_retrieved_at"), snapshot$retrieved_at))
 tables <- build_tables(snapshot, evidence)
@@ -36,6 +39,8 @@ current_months <- summarise_sitting_calendar(
 sitting_plot_data <- bind_rows(filter(sittings$year_month, year < 2026), current_months) |>
   arrange(month, year)
 
+# Published benchmarks cover only the federal-law subset.
+federal_laws <- filter(results$legislation, decision_kind == "Federal legislation")
 benchmark <- tribble(
   ~unit, ~id, ~published, ~source,
   "Legislative period", 22, 524L, "https://www.parlament.gv.at/dokument/archiv/01ParlTransparent07-06.pdf#page=14",
@@ -48,9 +53,9 @@ benchmark <- tribble(
 ) |>
   left_join(
     bind_rows(
-      count(results$legislation, id = legis_period, name = "reconstructed") |>
+      count(federal_laws, id = legis_period, name = "reconstructed") |>
         mutate(unit = "Legislative period"),
-      count(filter(results$legislation, year >= 2003, year <= results$last_year),
+      count(filter(federal_laws, year >= 2003, year <= results$last_year),
             id = year, name = "reconstructed") |>
         mutate(unit = "Calendar year")
     ),

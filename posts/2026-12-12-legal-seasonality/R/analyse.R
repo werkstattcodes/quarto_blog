@@ -1,5 +1,3 @@
-election_years <- c(2002, 2006, 2008, 2013, 2017, 2019, 2024)
-
 add_year_flags <- function(data, first_year, last_year) {
   mutate(data,
          full_year = between(year, first_year, last_year),

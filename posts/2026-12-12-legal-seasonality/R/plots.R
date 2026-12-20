@@ -118,7 +118,7 @@ boxplot_points <- function(data) {
 monthly_boxplot <- function(points, background = NULL, facet_elections = FALSE) {
   types <- c("Other years", "Nationalrat election year", "2026")
   boxes <- if (facet_elections) {
-    geom_boxplot(aes(linetype = "Median number of laws passed"), fill = NA, width = .36,
+    geom_boxplot(aes(linetype = "Median number of decisions"), fill = NA, width = .36,
                  linewidth = .45, outlier.shape = NA, na.rm = TRUE, key_glyph = "path")
   } else {
     geom_boxplot(aes(fill = rush_period), width = .56, alpha = .35, linewidth = .45,
@@ -163,18 +163,8 @@ plot_bill_counts <- function(months, measure, title, axis, facet_elections = FAL
     arrange(desc(year)) |>
     slice_max(value, by = c(month, any_of("election_group")), with_ties = FALSE)
   if (facet_elections) {
-    selected_peaks <- tribble(
-      ~month, ~year,
-      5, 2006,
-      6, 2017,
-      7, 2024,
-      7, 2022,
-      9, 2005,
-      10, 2022,
-      11, 2020,
-      12, 2007
-    )
-    maxima <- semi_join(maxima, selected_peaks, by = join_by(month, year))
+    maxima <- filter(maxima, (election_year & month %in% 5:7) |
+                              (!election_year & month %in% c(7, 9:12)))
   }
   gap <- max(points$value) * .06
   plot <- monthly_boxplot(points, background, facet_elections) +

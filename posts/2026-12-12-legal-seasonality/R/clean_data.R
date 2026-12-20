@@ -164,8 +164,7 @@ build_tables <- function(snapshot, evidence = NULL) {
   stopifnot(!anyDuplicated(decisions$item_id), !anyNA(decisions$date_adopted),
             !anyDuplicated(sitting_days$date))
   legislation <- decisions |>
-    filter(decision_kind == "Federal legislation") |>
-    select(item_id, item_url, legis_period, title, date_adopted, meeting_number,
+    select(item_id, decision_kind, item_url, legis_period, title, date_adopted, meeting_number,
            origin, topic, rush_period, year, month, month_label, quarter, iso_year, week,
            week_start, budget_core, budget_broad, date_source, date_list, n_meetings)
 
