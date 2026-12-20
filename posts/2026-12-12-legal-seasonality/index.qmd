@@ -8,9 +8,6 @@ categories:
   - parliament
   - ParlAT
 draft: true
-params:
-  refresh: false
-  export_tables: false
 mermaid-format: png
 execute:
   freeze: false
@@ -28,9 +25,9 @@ knitr:
 
 # Just the results, please {.unnumbered}
 
-**July and December are the busiest months.** Together they accounted for 40.8% of bills passed in an average year from 2004 to 2025. Government submissions tended to peak a month earlier, in June and November.
+**July and December stand out.** The peaks come a little earlier for government submissions. The distinction matters because a bill passed in December may have been on the Nationalrat’s agenda for months.
 
-**December 2026 was busy even by December standards.** The Nationalrat passed 42 bills in three sitting days. Only three of the previous 22 Decembers had more.
+**In three sitting days in December 2026 the Nationalrat passed 42 bills.** Of those, 26 came from the government, 11 from MPs and five from committees.
 
 :::: {.content-visible when-format="html"}
 ::: {layout-ncol="2"}
@@ -42,7 +39,7 @@ knitr:
 
 ![Average share of the year’s bills each month](index_files/figure-html/fig-cycle-1.png){group="seasonality_results"}
 
-![Monthly counts by year](index_files/figure-html/fig-bnr-tiles-1.png){group="seasonality_results"}
+![Monthly counts by year](index_files/figure-html/fig-bill-tiles-1.png){group="seasonality_results"}
 
 ![Sitting days and bills passed per sitting day](index_files/figure-html/fig-sittings-1.png){group="seasonality_results"}
 
@@ -58,21 +55,18 @@ What caught my eye in [ORF’s account](https://orf.at/stories/3450726/) of the 
 
 By the time the Nationalrat closed its [last scheduled sitting of the year](https://www.parlament.gv.at/aktuelles/mediathek/XXVIII/NRSITZ/114?DEBATTE=400) on 11 December, MPs had passed **42 bills in three days**. They voted to [reform military and civilian service](https://www.parlament.gv.at/aktuelles/pk/jahr_2026/pk1211) and to [allow pharmacists to administer vaccines](https://www.parlament.gv.at/aktuelles/pk/jahr_2026/pk1232), among other things.
 
-Where do those 42 come from? Of the 48 records coded `BNR` on 9–11 December, six concerned international agreements. The 42 bills that passed comprised **26 government bills, 11 initiatives by MPs and five committee bills**. The chancellor’s 40 proposals described the government’s agenda. These counts alone cannot tell us how many of those proposals passed.
-
-Is that a lot for December? I wanted to see how those three days compared with previous Decembers and with the rest of the year. If the Nationalrat regularly rushes to finish before Christmas, does it do the same before the summer break?
+The chancellor was talking about the government’s programme. My question is broader. How often do bills from any of these three sources reach their final vote just before Christmas? Does the same thing happen before the summer break?
 
 # Load packages
-
-I use the tidyverse to count bills passed and draw the graphs. The post reads saved Parliament data by default. To download the records again with ParlAT, render with `-P refresh:true`.
 
 ```{r}
 #| label: packages
 #| code-summary: "Load packages and set the cutoff date"
-suppressPackageStartupMessages(library(tidyverse))
-dir.create("data/raw", recursive = TRUE, showWarnings = FALSE)
-if (params$refresh) library(ParlAT)
-as_of <- ymd("2026-12-12")
+library(ParlAT)
+library(tidyverse)
+library(lubridate)
+
+as_of <- today(tzone = "Europe/Vienna")
 ```
 
 ```{r}
@@ -87,7 +81,7 @@ plot_colours <- c(
   "Other months" = "#71869B"
 )
 percent <- scales::label_percent(accuracy = 1)
-month_axis <- scale_x_continuous(breaks = 1:12, labels = month.abb)
+month_axis <- scale_x_continuous(breaks = 1:12, labels = lubridate::month(1:12, label = TRUE, locale = "C"))
 
 seasonality_theme <- function() {
   theme_minimal(base_size = 12) +
@@ -105,7 +99,7 @@ seasonality_theme <- function() {
     )
 }
 
-with_snapshot_note <- function(plot, note, key = NULL) {
+with_source_note <- function(plot, note, key = NULL) {
   lines <- c(key, plot$labels$caption, note)
   plot + labs(caption = str_c(lines, collapse = "\n"))
 }
@@ -118,174 +112,151 @@ year_marker <- function(data, mapping) {
 
 # Get data
 
-I want to count bills that passed, whoever introduced them. The government’s submissions answer a second question about when bills reach Parliament. I also need the sitting calendar to see whether a busy month simply had more sitting days.
+Every bill starts with a date of receipt. Only some acquire a second date, the day the Nationalrat passes them. I keep both dates on the same row so that a bill can feature in one month’s submissions and another month’s votes.
 
 ```{mermaid}
 %%| label: fig-workflow
 %%| echo: false
 %%| fig-width: 6.5
-%%| fig-cap: "From ParlAT and Parliament’s open data to the figures. The 12 December 2026 snapshot covers sittings through 11 December."
-%%{init: {"flowchart": {"diagramPadding": 32}}}%%
+%%| fig-cap: "From the three types of initiative to the monthly charts."
 flowchart TD
-  R["<b>get_items()</b><br/>Government bills (RV)"] --> B(["Bills tabled and passed<br/>by election year status"])
-  I["<b>get_items()</b><br/>Nationalrat decisions (BNR)"] --> V["Parliament API<br/>Successful third reading of a bill"]
-  V --> B
-  P["<b>get_legis_periods()</b><br/>Term start years"] --> B
-  V --> A(["Monthly shares, heatmap<br/>and term comparison"])
-  M["<b>get_plenary_meetings()</b><br/>Distinct sitting days"] --> J(["Bills passed per sitting day"])
-  V --> J
-  M --> T["<b>get_plenary_meeting_details()</b><br/>Opening and closing times, speech register"]
-  T --> S(["Sitting hours, speech length<br/>and contributions per sitting"])
+  A["<b>get_items()</b><br/>Government (RV), MPs (A), committees (BUA)"] --> B["One row per initiative<br/>Date tabled"]
+  B --> C["<b>get_item_details()</b><br/>Unnest stages and find a successful third reading"]
+  C --> D["Date passed"]
+  B --> E(["Monthly submissions"])
+  D --> F(["Monthly passage counts and shares"])
+  G["<b>get_legis_periods()</b><br/>Term starts"] --> F
+  H["<b>get_plenary_meetings()</b><br/>Distinct sitting days"] --> I(["Bills passed per sitting day"])
+  D --> I
+  H --> J["<b>get_plenary_meeting_details()</b>"]
+  J --> K(["Sitting hours and speeches"])
 ```
 
-::: {.callout-note collapse="true" appearance="minimal"}
-## The flowchart as text
+## When was the bill tabled?
 
-I use `get_items()` to find BNR records and government bills. I check the linked parliamentary histories for successful third readings and use `get_legis_periods()` to flag election years. I count distinct sitting days from `get_plenary_meetings()`. The opening and closing times and the speech register come from `get_plenary_meeting_details()`.
-:::
+The [government bill list](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/regierungsvorlagen) and [parliamentary motions](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/antraege) go back to the XX legislative period, which began on 15 January 1996. I use the date returned by `get_items()` for each dossier.
 
-## Which decisions count?
-
-Parliament’s [BNR dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/beschluesse/index.html) covers several kinds of business. On 11 December the [pharmacy bill](https://www.parlament.gv.at/gegenstand/XXVIII/I/725) and the [agreement on a compensation commission for Ukraine](https://www.parlament.gv.at/gegenstand/XXVIII/I/591) both received a BNR number. Only the pharmacy bill passed a third reading.
-
-I follow [Parliament’s method for identifying successful legislative initiatives](https://www.parlament.gv.at/recherchieren/open-data/showcases/Welche-Gesetzesinitiativen-sind-erfolgreich) and use the recorded adoption of a bill in third reading. I start with BNR records, follow each record to its dossier and check that the dossier links back to the same decision. I include every route that meets that test, including [MPs’ initiatives](https://www.parlament.gv.at/gegenstand/XXVIII/A/1195) and [committee bills](https://www.parlament.gv.at/gegenstand/XXVIII/I/822).
-
-I count a bill once even if it amends several statutes. Treaty approvals, unsuccessful proposals and repeat votes without a new successful third reading are excluded. The measure captures passage in the Nationalrat. Promulgation can come later.
+| Who initiated the bill? | Parliamentary document | ParlAT selection |
+|:---|:---|:---|
+| Federal government | Regierungsvorlage | `RV` |
+| Members of the Nationalrat | Selbständiger Antrag | `ANTR` with `A` |
+| Parliamentary committee | Bericht und Antrag | `ANTR` with `BUA` |
 
 ```{r}
-#| label: parliamentary-lists
-#| code-summary: "Retrieve Nationalrat decisions, sittings and legislative periods or load the saved lists"
-if (params$refresh) {
-  bnr <- get_items(institution = "NR", legis_period = 22:28, item = "BNR", type_doc = "BNR") |>
-    select(item_url, date, legis_period)
-  meetings <- get_plenary_meetings(institution = "NR", legis_period = 22:28,
-                                   meeting_and_activities = "meetings") |>
-    filter(date <= as_of)
-  periods <- get_legis_periods(legis_period = 22:28)
-  saveRDS(list(items = bnr, meetings = meetings, period_dates = periods, as_of = as_of),
-          "data/raw/parliament.rds")
-} else {
-  snapshot <- readRDS("data/raw/parliament.rds")
-  bnr <- snapshot$items
-  meetings <- snapshot$meetings
-  periods <- snapshot$period_dates
-}
-election_years <- year(periods$date_start)
-last_sitting <- max(meetings$date[!is.na(meetings$meeting_number) & meetings$date <= as_of], na.rm = TRUE)
-snapshot_note <- str_c("Nationalrat  ·  Last sitting: ", format(last_sitting, "%d %b %Y"),
-                       "  ·  Data as of ", format(as_of, "%d %b %Y"))
-bar_key <- "Bars show 2004–2025. Gold diamonds show 2026."
-adoption_key <- "Federal bills passed in third reading, including government, MP and committee bills."
+#| label: initiatives
+#| code-summary: "Get government, MP and committee bills since the XX legislative period"
+government <- get_items(institution = "NR", legis_period = 20:28,
+                        item = "RV", type_doc = "RV", echo = FALSE)
+parliamentary <- get_items(institution = "NR", legis_period = 20:28,
+                           item = "ANTR", type_doc = c("A", "BUA"), echo = FALSE)
+
+bills <- bind_rows(government, parliamentary) |>
+  filter(date <= as_of) |>
+  transmute(item_url, legis_period, origin = type_doc, title = subject,
+            date_tabled = date) |>
+  distinct(item_url, .keep_all = TRUE)
 ```
 
-## Check the vote in the linked dossier
+## When did the Nationalrat pass it?
 
-The [detail API](https://www.parlament.gv.at/gegenstand/XXVIII/I/725?json=TRUE) records the vote in the procedural history. I use the date of that vote. For example, [148/BNR](https://www.parlament.gv.at/gegenstand/XXII/BNR/148) appears in the list on 2 February 2004, but the [successful third reading](https://www.parlament.gv.at/gegenstand/XXII/I/348) took place on 29 January.
+I use the same event as [Parliament’s analysis of legislative initiatives](https://www.parlament.gv.at/recherchieren/open-data/showcases/Welche-Gesetzesinitiativen-sind-erfolgreich). The bill must have passed its third reading. A treaty approval has no such vote.
+
+For each URL I ask ParlAT for the procedural stages, unnest them and look for the successful third reading. This is the slowest step. Each render requests the histories directly from Parliament.
 
 ```{r}
-#| label: third-reading-records
-#| code-summary: "Follow each decision to its parliamentary history and save the third-reading entry"
-# Keep the original reading text and check the link back to the exact decision.
-reading_record <- function(item_url, dossier, type, stages) {
-  path <- str_remove(item_url, "https://www.parlament.gv.at")
-  linked <- any(str_detect(stages$text, fixed(str_c(path, '"'))), na.rm = TRUE)
-  i <- which(str_detect(stages$text, fixed("Gesetzesvorschlag in dritter Lesung")))
-  stopifnot(length(i) <= 1L)
-  tibble(item_url, dossier, type, linked,
-         event = stages$text[i[1]], vote_date = stages$date[i[1]])
+#| label: third-readings
+#| code-summary: "Unnest the stages and join the passage date back to each bill"
+get_stages <- function(url) {
+  details <- get_item_details(url, stages = TRUE, votes = FALSE)
+  details$stages[[1]] |> select(stage_date, stage_name)
 }
 
-# Read the official JSON histories in small batches.
-fetch_readings <- function(urls) {
-  fetch <- function(urls) {
-    requests <- map(urls, ~ httr2::request(.x) |>
-      httr2::req_url_query(json = "TRUE") |> httr2::req_retry(max_tries = 3))
-    httr2::req_perform_parallel(requests, max_active = 5, progress = FALSE) |>
-      map(~ httr2::resp_body_json(.x, simplifyVector = TRUE)$content)
-  }
+bill_stages <- bills |>
+  mutate(stages = map(item_url, insistently(get_stages), .progress = TRUE)) |>
+  unnest(stages, keep_empty = TRUE)
 
-  dossiers <- fetch(urls) |> map_chr(~ .x$reference$url)
-  records <- fetch(str_c("https://www.parlament.gv.at", dossiers))
-  pmap(list(urls, dossiers, records), function(url, dossier, record) {
-    stages <- list_rbind(c(list(record$stages), record$phase$stages))
-    reading_record(url, dossier, record$doktyp, stages)
-  }) |> list_rbind()
-}
+third_readings <- bill_stages |>
+  filter(str_detect(str_squish(stage_name),
+                    fixed("Gesetzesvorschlag in dritter Lesung angenommen"))) |>
+  transmute(item_url, date_passed = dmy(stage_date)) |>
+  distinct() |>
+  # Parliament records the vote on 12 December, before referral to the Bundesrat.
+  mutate(date_passed = if_else(str_ends(item_url, fixed("/XX/I/367")) &
+                                 date_passed == ymd("1996-12-19"),
+                               ymd("1996-12-12"), date_passed)) |>
+  filter(date_passed <= as_of)
 
-if (params$refresh) {
-  batches <- split(bnr$item_url, ceiling(seq_len(nrow(bnr)) / 50))
-  readings <- map(batches, fetch_readings) |> list_rbind()
-  saveRDS(readings, "data/raw/third-readings.rds", compress = "xz")
-} else {
-  readings <- readRDS("data/raw/third-readings.rds")
-}
+legislation <- bills |>
+  left_join(third_readings, by = "item_url", relationship = "one-to-one") |>
+  mutate(days_to_pass = if_else(date_passed >= date_tabled,
+                                as.integer(date_passed - date_tabled), NA_integer_))
+
+passed <- legislation |> filter(!is.na(date_passed))
 ```
+
+An empty passage date means that I found no successful third reading. That includes pending and withdrawn proposals as well as defeated bills. Passage here refers to the Nationalrat’s vote. Promulgation can come later.
 
 ```{r}
-#| label: passed-bills
-#| code-summary: "Keep only bills adopted in third reading and check published totals"
-stopifnot(setequal(bnr$item_url, readings$item_url), !anyDuplicated(readings$item_url),
-          all(readings$linked))
-
-passed <- readings |>
-  mutate(event = str_squish(str_remove_all(event, "<[^>]+>"))) |>
-  filter(str_detect(event, fixed("Gesetzesvorschlag in dritter Lesung angenommen"))) |>
-  mutate(date = dmy(vote_date)) |>
-  inner_join(select(bnr, item_url, legis_period), by = "item_url", relationship = "one-to-one")
-
-stopifnot(!anyNA(passed$date), !anyDuplicated(passed$dossier))
-passed <- filter(passed, between(date, ymd("2004-01-01"), as_of))
-dec_routes <- passed |> filter(year(date) == 2026, month(date) == 12) |> count(type)
-stopifnot(identical(dec_routes$type, c("A", "BUA", "RV")),
-          identical(dec_routes$n, c(11L, 5L, 26L)))
-stopifnot(sum(year(passed$date) == 2024) == 140,
-          sum(year(passed$date) == 2025) == 108,
-          sum(passed$legis_period == "XXVII") == 933)
-
-dec_routes |>
-  mutate(type = recode_values(type, from = c("A", "BUA", "RV"),
-                              to = c("MP initiative (A)", "Committee bill (BUA)", "Government bill (RV)"))) |>
-  knitr::kable(col.names = c("December 2026", "Bills passed"))
+#| label: by-origin
+#| code-summary: "Count the initiatives tabled and passed by origin"
+legislation |>
+  summarise(Tabled = n(), Passed = sum(!is.na(date_passed)), .by = origin) |>
+  arrange(origin) |>
+  knitr::kable(col.names = c("Origin", "Tabled", "Passed"))
 ```
 
-I get **`r number(nrow(passed))` bills** from January 2004 through 12 December 2026. The counts agree with Parliament’s published figures for [2024](https://www.parlament.gv.at/recherchieren/statistiken/parlament-in-zahlen/2024) (140), [2025](https://www.parlament.gv.at/recherchieren/statistiken/parlament-in-zahlen/2025) (108) and [the XXVII legislative period](https://www.parlament.gv.at/aktuelles/pk/jahr_2024/pk1110) (933). This series covers bills with a recorded decision and a matching vote. To estimate a failure rate I would also need proposals that never reached a final vote and separate them from those MPs rejected.
+These counts cover just the three routes above. They leave out other legislative business such as the federal accounts and initiatives from the Bundesrat. Each dossier counts once. For example, [one committee report](https://www.parlament.gv.at/gegenstand/XX/I/1530) led to two successful third readings on the same day.
+
+Two older records need care. For [XX/I/367](https://www.parlament.gv.at/gegenstand/XX/I/367), Parliament dates the vote to 12 December 1996, a week earlier than the date returned by ParlAT. I use Parliament’s date. For [XX/I/1219](https://www.parlament.gv.at/gegenstand/XX/I/1219), the list date falls five days after the vote. I keep both dates as supplied and leave the elapsed time blank.
 
 # When does the Nationalrat pass bills?
 
-I group bills by the year and month of the successful third reading. An August in which no bill passed should show up as zero. Otherwise the August boxplot would describe only the years in which something happened.
+I count submissions by the date tabled and successful bills by their third-reading date. For a fair comparison, a month in which no bill passed has to contribute a zero. Term XX began partway through January 1996. I show 1996 in the heatmap and the term comparison and use 1997–2025 for the historical boxes.
 
 ```{r}
 #| label: monthly-counts
-#| code-summary: "Count bills passed by year and month, including zero months"
-monthly_counts <- function(items) {
-  items |>
-    filter(between(date, ymd("2004-01-01"), as_of)) |>
-    distinct(item_url, .keep_all = TRUE) |>
-    count(year = year(date), month = month(date)) |>
-    complete(year = 2004:2026, month = 1:12, fill = list(n = 0L))
-}
+#| code-summary: "Count bills by origin and month, including months with no activity"
+periods <- get_legis_periods(legis_period = 20:28)
+election_years <- periods |> filter(legis_period > 20) |> pull(date_start) |> year()
 
-bill_months <- monthly_counts(passed) |>
-  rename(decisions = n) |>
-  mutate(election_year = year %in% election_years,
-         share_observed = decisions / sum(decisions),
+meetings <- get_plenary_meetings(institution = "NR", legis_period = 20:28,
+                                 meeting_and_activities = "meetings") |>
+  filter(!is.na(meeting_number), date <= as_of)
+last_sitting <- max(meetings$date)
+source_note <- str_c("Nationalrat  ·  Last sitting: ", format(last_sitting, "%d %b %Y"),
+                       "  ·  Data as of ", format(as_of, "%d %b %Y"))
+bar_key <- "Bars show 1997–2025. Gold diamonds show 2026."
+adoption_key <- "Successful third readings of government (RV), MP (A) and committee bills (BUA)."
+
+monthly <- legislation |>
+  pivot_longer(c(date_tabled, date_passed), names_to = "event", values_to = "date",
+               values_drop_na = TRUE) |>
+  count(origin, event, period = floor_date(date, "month")) |>
+  complete(origin, event, period = seq(ymd("1996-01-01"), floor_date(as_of, "month"), by = "month"),
+           fill = list(n = 0L)) |>
+  pivot_wider(names_from = event, values_from = n) |>
+  rename(tabled = date_tabled, passed = date_passed)
+
+bill_months <- monthly |>
+  summarise(decisions = sum(passed), submitted = sum(tabled[origin == "RV"]), .by = period) |>
+  mutate(year = year(period), month = month(period), election_year = year %in% election_years,
          rush_period = case_when(month %in% 6:7 ~ "June–July",
                                  month %in% 11:12 ~ "November–December",
-                                 TRUE ~ "Other months"), .by = year)
+                                 TRUE ~ "Other months")) |>
+  mutate(share_observed = decisions / sum(decisions), .by = year) |>
+  arrange(period)
 
-history <- filter(bill_months, year < 2026)
+history <- filter(bill_months, between(year, 1997, 2025))
 current <- filter(bill_months, year == 2026)
+comparison <- bind_rows(history, current)
 december <- filter(current, month == 12)
 profile_decembers <- filter(history, month == 12)
-
-# Check the figures quoted in the opening summary against the snapshot.
-stopifnot(december$decisions == 42, sum(profile_decembers$decisions > december$decisions) == 3,
-          sum(passed$date >= ymd("2026-12-09") & passed$date <= ymd("2026-12-11")) == 42)
+stopifnot(sum(bill_months$decisions) == nrow(passed), sum(monthly$tabled) == nrow(bills))
 ```
 
-From 2004 to 2025, the Nationalrat passed a median of **`r median(profile_decembers$decisions)` bills each December**. The record was `r max(profile_decembers$decisions)` in `r profile_decembers$year[which.max(profile_decembers$decisions)]`. But look at the other end of the December column. Why are several years clustered around just four or five bills?
+From 1997 to 2025, the Nationalrat passed a median of **`r median(profile_decembers$decisions)` bills each December**. The record was `r max(profile_decembers$decisions)` in `r profile_decembers$year[which.max(profile_decembers$decisions)]`. But look at the other end of the December column. Why are several years clustered around just four or five bills?
 
-The red circles mark the six [Nationalrat election years](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html) in the sample. Every election took place in September or October. The blue circles show the other complete years. Each box summarises all 22 complete years. I use the year of each new term’s first sitting to flag election years. In this sample all six elections and their corresponding first sittings fell in the same calendar year.
+The red circles mark the eight [Nationalrat election years](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html) from 1997 to 2025. All eight elections took place in autumn. I can use the year of the new term’s first sitting for those elections. Term XX is the exception. Its election took place in December 1995.
 
 ```{r}
 #| label: boxplot-style
@@ -368,14 +339,14 @@ label_peaks <- function(points, selected = FALSE) {
 #| fig-width: 8.6
 #| fig-height: 5.4
 #| fig-cap: "Each circle shows the monthly count of federal bills passed in third reading. The label marks the year with the highest count."
-#| fig-alt: "Red circles mark election years. December counts cluster between three and five in election years, well below most other Decembers. Gold diamonds show 2026."
-#| code-summary: "Graph: monthly Bills passed"
-decision_points <- bill_months |> mutate(value = decisions) |> boxplot_points()
+#| fig-alt: "Red circles mark election years. December counts are generally lower in election years. Gold diamonds show 2026."
+#| code-summary: "Graph: monthly bills passed"
+decision_points <- comparison |> mutate(value = decisions) |> boxplot_points()
 decision_plot <- monthly_boxplot(decision_points) +
   label_peaks(decision_points) +
   labs(title = "When does the Nationalrat pass bills?", y = "Bills passed per month")
 decision_plot |>
-  with_snapshot_note(snapshot_note, c(adoption_key, "Boxes and circles cover 2004–2025. Years mark monthly maxima."))
+  with_source_note(source_note, c(adoption_key, "Boxes and circles cover 1997–2025. Years mark monthly maxima."))
 ```
 
 ## What changes in an election year?
@@ -387,19 +358,19 @@ december_medians <- profile_decembers |>
   summarise(years = n(), december = median(decisions), .by = election_year)
 elections <- filter(december_medians, election_year)
 other_years <- filter(december_medians, !election_year)
-year_end_counts <- bill_months |>
+year_end_counts <- history |>
   filter(year < 2026, month %in% 11:12) |>
   summarise(total = sum(decisions), .by = c(year, election_year))
 year_end_range <- function(counts) str_c(range(counts), collapse = "–")
 ```
 
-In December of the six election years, the Nationalrat passed a median of **`r elections$december` bills**, compared with **`r other_years$december`** in the other `r other_years$years` years. Earlier in the year the pattern is more mixed. Both the busiest June (2017) and the busiest July (2024) fell in election years.
+In December of the eight election years, the Nationalrat passed a median of **`r elections$december` bills**, compared with **`r other_years$december`** in the other `r other_years$years` years. The comparison tells us when the slowdown occurred. It cannot isolate the effect of elections from other changes in parliamentary business.
 
 ```{r}
 #| label: fig-adopted-bills-by-election
 #| fig-width: 8.6
 #| fig-height: 8.4
-#| fig-cap: "Both panels count federal bills passed in third reading. The boxes cover 16 non-election years above and six election years below. Grey dots show the other group. Yellow circles mark 2026."
+#| fig-cap: "Both panels count federal bills passed in third reading. The boxes cover 21 non-election years above and eight election years below. Grey dots show the other group. Yellow circles mark 2026."
 #| fig-alt: "Yellow circles show 2026. Bill counts peak in July and December in non-election years. The autumn peak disappears in election years."
 #| code-summary: "Graph: election and non-election years with monthly medians"
 points <- decision_points
@@ -444,20 +415,20 @@ election_plot <- monthly_boxplot(points, background, facet_elections = TRUE) +
     strip.text = element_text(hjust = 0, face = "bold")
   )
 election_plot |>
-  with_snapshot_note(
+  with_source_note(
     note = c(
       str_c("Austrian Parliament via {ParlAT}  ·  Last sitting ", format(last_sitting, "%d %b %Y"),
             "  ·  Data as of ", format(as_of, "%d %b %Y")),
       "Analysis by Roland Schmidt  |  @zoowalk.bsky.social  |  https://werk.statt.codes"
     ),
     key = c(adoption_key,
-            "Box labels show medians for 2004–2025. Years mark selected monthly maxima. Grey dots show the other group.")
+            "Box labels show medians for 1997–2025. Years mark selected monthly maxima. Grey dots show the other group.")
   ) +
   labs(subtitle = str_c(
-    "From 2004 to 2025, bill counts typically peaked in July and December. ",
+    "From 1997 to 2025, bill counts typically peaked in July and December. ",
     "In November and December combined, the Nationalrat passed just ",
     year_end_range(year_end_counts$total[year_end_counts$election_year]), " bills ",
-    "after each autumn election, compared with ",
+    "in election years, compared with ",
     year_end_range(year_end_counts$total[!year_end_counts$election_year]), " in non-election years."
   ))
 ```
@@ -468,68 +439,54 @@ When did those proposals reach Parliament? Take the [bill allowing vaccinations 
 
 ```{r}
 #| label: government-bills
-#| code-summary: "Retrieve government bills and count them by month of receipt"
-if (params$refresh) {
-  bills <- get_items(institution = "NR", legis_period = 22:28, item = "RV", type_doc = "RV") |>
-    filter(type_doc_long == "Regierungsvorlage: Bundes(verfassungs)gesetz", date <= as_of) |>
-    select(item_url, date, legis_period)
-  saveRDS(bills, "data/raw/government-bills.rds")
-} else {
-  bills <- readRDS("data/raw/government-bills.rds")
-}
-bill_months <- bill_months |>
-  left_join(monthly_counts(bills), by = c("year", "month")) |>
-  rename(submitted = n) |>
-  relocate(submitted, .after = decisions)
-
-november <- bill_months |>
-  filter(year < 2026, month == 11) |>
+#| code-summary: "Compare November submissions in election and non-election years"
+november <- history |>
+  filter(month == 11) |>
   summarise(bills = median(submitted), .by = election_year)
 ```
 
-The Nationalrat received **`r bill_months$submitted[bill_months$year == 2026 & bill_months$month == 11]` government bills in November** and **`r bill_months$submitted[bill_months$year == 2026 & bill_months$month == 12]` in the first 12 days of December 2026**. The 40 initiatives in the news covered the government’s agenda for the final sittings. The two monthly series alone cannot tell us how many of those initiatives passed.
+The Nationalrat received **`r bill_months$submitted[bill_months$year == 2026 & bill_months$month == 11]` government bills in November** and **`r bill_months$submitted[bill_months$year == 2026 & bill_months$month == 12]` in December 2026 through `r format(as_of, "%d %B")`**. The 40 initiatives in the news covered the government’s agenda for the final sittings. The two monthly series alone cannot tell us how many of those initiatives passed.
 
 | Measure | [Bills passed](#fig-adopted-bills-by-election) | [Government bills submitted](#fig-government-bills) |
 |:---|:---|:---|
 | Unit | One federal bill passed in third reading | One government bill submitted to the Nationalrat |
-| Origin | All routes, including government, MPs and committees | Federal government only |
+| Origin | Government, MPs and committees | Federal government only |
 | Date | Successful third reading | Receipt by the Nationalrat |
 | Stage | Passed by the Nationalrat | The bill may or may not pass |
-| Selection | `BNR` linked to a successful third reading | `RV` restricted to federal bills |
+| Selection | `RV`, `A` and `BUA` with a successful third reading | `RV` restricted to federal bills |
 
 : The two charts cover different stages and different types of business. {#tbl-adoptions-submissions tbl-colwidths="[22,41,37]"}
 
 A ministry can draft a proposal (*Ministerialentwurf*). It enters the submissions chart only when the cabinet approves it and the government submits it to the Nationalrat as a *Regierungsvorlage*. [How Austria’s Parliament classifies legislative initiatives](https://www.parlament.gv.at/verstehen/gesetzgebung/gesetzesinitiativen)
 
-
 ```{r}
 #| label: fig-government-bills
 #| fig-width: 8.6
 #| fig-height: 5.4
-#| fig-cap: "Government bills (RV, Regierungsvorlagen) by month of receipt in the Nationalrat, regardless of whether they later passed. December 2011 and December 2026 tied at nine bills. The label shows the more recent year."
+#| fig-cap: "Government bills (RV, Regierungsvorlagen) by month of receipt in the Nationalrat, regardless of whether they later passed. Years mark monthly maxima."
 #| fig-alt: "Government submissions generally peak in June and November. The red election-year circles sit near zero in November. The gold diamond for November 2026 marks 27 bills."
 #| code-summary: "Graph: government bills by month of receipt"
-bill_points <- bill_months |> mutate(value = submitted) |> boxplot_points()
+bill_points <- comparison |> mutate(value = submitted) |> boxplot_points()
 bill_plot <- monthly_boxplot(bill_points) +
   label_peaks(bill_points) +
   labs(title = "When does the government submit bills to the Nationalrat?",
        y = "Government bills submitted per month")
 bill_plot |>
-  with_snapshot_note(str_c("Austrian Parliament via ParlAT  ·  Bills received through ",
+  with_source_note(str_c("Austrian Parliament via ParlAT  ·  Bills received through ",
                            format(as_of, "%d %b %Y")),
                      c("Government bills (RV, Regierungsvorlagen) by date of receipt in the Nationalrat, regardless of outcome.",
-                       "Years mark monthly maxima. December 2011 and 2026 tied."))
+                       "Years mark monthly maxima."))
 ```
 
-The election-year slowdown is already visible in November’s submissions. The government submitted a median of **`r november$bills[november$election_year]` bill** in election years and **`r november$bills[!november$election_year]` bills** in other years. With six elections, all in autumn, these comparisons alone cannot tell us how much of the difference the election itself explains.
+In November the median number of government bills was **`r november$bills[november$election_year]`** in election years and **`r november$bills[!november$election_year]`** in the other years. All eight elections took place in autumn, so the calendar alone cannot tell us how much of this difference the election explains.
 
 The two series peak a month apart. In the table below, compare June’s submissions with July’s votes, then November’s submissions with December’s votes. The 2026 figures run through `r format(as_of, "%d %B")`.
 
 ```{r}
 #| label: tbl-seasonal-peaks
 #| code-summary: "Table of bills passed and submitted in the four peak months"
-#| tbl-cap: "Bills passed from all origins and bills tabled by the government. Each historical median covers the same calendar month in 2004–2025."
-bill_months |>
+#| tbl-cap: "Bills passed from the three routes and bills tabled by the government. Each historical median covers the same calendar month in 1997–2025."
+comparison |>
   filter(month %in% c(6, 7, 11, 12)) |>
   summarise(
     `Bills passed (median)` = median(decisions[year < 2026]),
@@ -539,7 +496,7 @@ bill_months |>
     .by = month
   ) |>
   arrange(month) |>
-  mutate(Month = month.name[month], .keep = "unused", .before = 1) |>
+  mutate(Month = lubridate::month(month, label = TRUE, abbr = FALSE, locale = "C"), .keep = "unused", .before = 1) |>
   knitr::kable(align = c("l", rep("r", 4)))
 ```
 
@@ -550,12 +507,11 @@ bill_months |>
 #| code-summary: "Average the monthly shares across complete years"
 profile <- history |>
   summarise(mean_share = mean(share_observed), .by = c(month, rush_period))
-stopifnot(round(100 * sum(profile$mean_share[profile$month %in% c(7, 12)]), 1) == 40.8)
 ```
 
 How much of a year’s parliamentary business fits into those three December days? They accounted for **`r pct(december$share_observed)`** of the `r number(sum(current$decisions))` bills passed in 2026. July came second, with `r number(current$decisions[current$month == 7])` bills.
 
-Across 2004–2025, the Nationalrat passed `r number(sum(history$decisions))` bills in this dataset. In the average year, June and July together accounted for **`r pct(sum(profile$mean_share[profile$month %in% 6:7]))`** of bills passed, and November and December for **`r pct(sum(profile$mean_share[profile$month %in% 11:12]))`**. I first calculate each month’s share of its own year’s output, then average the shares so that busy years carry the same weight as quieter ones.
+Across 1997–2025, the Nationalrat passed `r number(sum(history$decisions))` bills in this dataset. In the average year, June and July together accounted for **`r pct(sum(profile$mean_share[profile$month %in% 6:7]))`** of bills passed, and November and December for **`r pct(sum(profile$mean_share[profile$month %in% 11:12]))`**. I first calculate each month’s share of its own year’s output, then average the shares so that busy years carry the same weight as quieter ones.
 
 ```{r}
 #| label: fig-cycle
@@ -571,15 +527,15 @@ cycle_plot <- ggplot(profile, aes(month, mean_share, fill = rush_period)) +
   scale_fill_manual(values = plot_colours, guide = "none") +
   labs(x = NULL, y = "Share of bills passed in the year") +
   seasonality_theme()
-with_snapshot_note(cycle_plot, snapshot_note, bar_key)
+with_source_note(cycle_plot, source_note, bar_key)
 ```
 
 How consistently do July and December stand out? Each row below shows a year of bills passed, including months with none.
 
 ```{r}
-#| label: fig-bnr-tiles
+#| label: fig-bill-tiles
 #| fig-width: 8.6
-#| fig-height: 8.6
+#| fig-height: 10.5
 #| fig-cap: "Federal bills passed by month of third reading. Each tile shows the count, including zero months."
 #| fig-alt: "July and December often have the highest counts. Election years have few December bills. December 2026 has 42 bills."
 #| code-summary: "Graph: monthly bill counts by year"
@@ -596,52 +552,39 @@ heatmap_counts <- ggplot(tiles, aes(month, row, fill = decisions)) +
   scale_fill_gradientn(colours = c("#F4F7F9", "#A9CFD0", "#367774", "#164E52"),
                        name = "Bills passed per month") +
   guides(fill = guide_colourbar(theme = theme(legend.key.width = grid::unit(6, "cm")))) +
-  scale_x_continuous(breaks = 1:12, labels = month.abb, expand = expansion(add = .5)) +
+  scale_x_continuous(breaks = 1:12, labels = lubridate::month(1:12, label = TRUE, locale = "C"), expand = expansion(add = .5)) +
   scale_y_discrete(expand = expansion(add = .5)) +
   labs(title = "When does the Nationalrat pass bills?",
-       subtitle = "Bills passed in third reading, regardless of origin. Asterisks mark election years.",
+       subtitle = "Bills passed in third reading, from government, MPs and committees. Asterisks mark election years.",
        x = NULL, y = NULL) +
   seasonality_theme() +
   theme(panel.grid = element_blank())
-with_snapshot_note(heatmap_counts, c(snapshot_note,
+with_source_note(heatmap_counts, c(source_note,
   "Analysis by Roland Schmidt  |  @zoowalk.bsky.social  |  https://werk.statt.codes"))
 ```
 
 # More sitting days or busier sitting days?
 
-I divide the number of bills passed each month by the number of distinct sitting days, including days when no bill passed. If two numbered sittings share a date, I count that day once.
+I divide the number of bills passed each month by the number of distinct sitting days, including days when no bill passed. If two numbered sittings share a date, I count that day once. I include dates recorded in the votes as well, since a sitting can continue past midnight. This adds 17 April 1998, which the meeting list dates to the 16th.
 
 ```{r}
 #| label: sitting-days
 #| code-summary: "Count distinct sitting days, including sittings that span more than one day"
-# Some sitting titles list several dates under a single number.
-german_months <- c(
-  "Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli",
-  "August", "September", "Oktober", "November", "Dezember"
-)
-month_pattern <- str_c(c(german_months, "Januar"), collapse = "|")
-german_month <- function(x) match(str_replace(x, "Januar", "Jänner"), german_months)
-
+# A sitting can continue on a second or third day, sometimes in the next month.
 sitting_dates <- function(date, title) {
-  heading <- str_extract(title, "(?<=\\bvom ).*$")
-  pattern <- str_c("(\\d{1,2}\\.(?:(?:,\\s*|\\s+und\\s+)\\d{1,2}\\.)*)\\s+(",
-                   month_pattern, ")\\b(?:\\s+(\\d{4}))?")
-  groups <- str_match_all(heading, pattern)[[1]]
-  days <- pmap(list(groups[, 2], german_month(groups[, 3]), as.integer(groups[, 4])),
-               function(days, month, named_year) {
-    make_date(coalesce(named_year, year(date)), month,
-              as.integer(str_extract_all(days, "\\d+")[[1]]))
-  })
-  sort(unique(c(date, do.call(c, days))))
+  dates <- str_extract(title, "\\b(?:vom|am) .*")
+  if (is.na(dates)) return(date)
+  day_numbers <- as.integer(str_extract_all(dates, "\\b\\d{1,2}(?=\\.)")[[1]])
+  if (!length(day_numbers) || day_numbers[1] != day(date)) return(date)
+  starts <- floor_date(date, "month") %m+% months(as.integer(day_numbers < day(date)))
+  unique(c(date, starts + day_numbers - 1L))
 }
 
 calendar_days <- meetings |>
-  filter(!is.na(meeting_number), !is.na(date)) |>
   transmute(date = map2(date, meeting_title, sitting_dates)) |>
   unnest_longer(date) |>
-  filter(between(date, ymd("2004-01-01"), as_of)) |>
+  bind_rows(transmute(passed, date = date_passed)) |>
   distinct(date)
-stopifnot(all(passed$date %in% calendar_days$date))
 bill_months <- bill_months |>
   left_join(count(calendar_days, year = year(date), month = month(date), name = "sitting_days"),
             by = c("year", "month")) |>
@@ -652,7 +595,7 @@ bill_months <- bill_months |>
 ```{r}
 #| label: sitting-rates
 #| code-summary: "Compare bills passed per sitting day in December and other months"
-history <- filter(bill_months, year < 2026)
+history <- filter(bill_months, between(year, 1997, 2025))
 current <- filter(bill_months, year == 2026)
 december <- filter(current, month == 12)
 profile <- history |>
@@ -663,17 +606,17 @@ profile <- history |>
             .by = c(month, rush_period))
 other_months <- filter(history, month != 12)
 other_rate <- sum(other_months$decisions) / sum(other_months$sitting_days)
-stopifnot(december$sitting_days == 3)
+
 ```
 
 The Nationalrat sat on **`r december$sitting_days` days** in December 2026, close to the historical December average of `r rate(profile$mean_sitting_days[profile$month == 12])`. What stood out was the workload on those days. The Nationalrat passed **`r rate(december$per_sitting_day)` bills per day**.
 
-**December sittings were busier.** In 2004–2025, the Nationalrat passed `r rate(profile$per_sitting_day[profile$month == 12])` bills per sitting day in December, compared with `r rate(other_rate)` in the rest of the year.
+**December sittings were busier.** In 1997–2025, the Nationalrat passed `r rate(profile$per_sitting_day[profile$month == 12])` bills per sitting day in December, compared with `r rate(other_rate)` in the rest of the year.
 
 ```{r}
 #| label: fig-sittings
 #| fig-height: 5.3
-#| fig-cap: "The upper bars show the mean number of sitting days per month across 2004–2025. The lower bars divide total bills passed by total sitting days in each month over those years."
+#| fig-cap: "The upper bars show the mean number of sitting days per month across 1997–2025. The lower bars divide total bills passed by total sitting days in each month over those years."
 #| fig-alt: "Two aligned monthly bar charts compare how often the Nationalrat sits with how many bills pass per sitting day. Gold diamonds show 2026, including 14 bills per day in December."
 #| code-summary: "Graph: sitting frequency and bills passed per sitting day"
 baseline <- sum(profile$decisions) / sum(profile$sitting_days)
@@ -696,53 +639,47 @@ sitting_plot <- ggplot(filter(data, !highlight), aes(month, value, fill = rush_p
   month_axis +
   scale_y_continuous(expand = expansion(mult = c(.065, .08))) +
   scale_fill_manual(values = plot_colours, guide = "none") +
-  labs(x = NULL, y = NULL, caption = "Dashed line shows the 2004–2025 rate across all months.") +
+  labs(x = NULL, y = NULL, caption = "Dashed line shows the 1997–2025 rate across all months.") +
   seasonality_theme() +
   theme(strip.text = element_text(hjust = 0, face = "bold"))
-with_snapshot_note(sitting_plot, snapshot_note, bar_key)
+with_source_note(sitting_plot, source_note, bar_key)
 ```
 
 # How long do sittings and speeches last?
 
-The opening and closing times and the speech register come from Parliament’s sitting records. I split overnight sittings at midnight Vienna time and leave out days with incomplete clocks. For speech counts, I keep each numbered sitting intact. A register with no completed contributions counts as zero. A missing register contributes no observation.
+For duration and speech counts I use regular and special sittings (`S` and `SO`), excluding short assignment sittings (`ZU`). The opening and closing times and the speech register come from Parliament’s sitting records. I split overnight sittings at midnight Vienna time and leave out days with incomplete clocks. For speech counts, I keep each numbered sitting intact. A register with no completed contributions counts as zero. A missing register contributes no observation.
 
 ```{r}
 #| label: sitting-registers
 #| code-summary: Show the sitting and speech queries
-sessions <- meetings |>
-  filter(meeting_type %in% c("S", "SO"), between(date, ymd("2004-01-01"), as_of))
+sessions <- meetings |> filter(meeting_type %in% c("S", "SO"))
+urls <- sessions$meeting_url
+bounds <- map(urls, insistently(get_plenary_meeting_details), .progress = TRUE) |> list_rbind()
+speeches <- map(urls, insistently(get_plenary_meeting_details), details_on = "speakers", .progress = TRUE) |>
+  list_rbind() |>
+  select(meeting_url, debate_id, speech_nr, status = speech_state, duration)
 
-if (params$refresh) {
-  urls <- sessions$meeting_url
-  bounds <- map(urls, get_plenary_meeting_details) |> list_rbind()
-  speeches <- map(urls, get_plenary_meeting_details, details_on = "speakers") |>
-    list_rbind() |>
-    select(meeting_url, debate_id, speech_nr, status = speech_state, duration)
-
-  # An empty speaker list can mean zero speeches or a missing register.
-  empty <- setdiff(urls, speeches$meeting_url)
-  missing <- keep(empty, function(url) {
-    record <- jsonlite::fromJSON(paste0(url, "?json=TRUE"))
-    !any(map_lgl(record$content$past_debates, ~ is.data.frame(.x) && nrow(.x) > 0))
-  })
-  bounds <- bounds |>
-    transmute(meeting_url, state, has_debate_log = !meeting_url %in% missing,
-              start = format(start_time, "%FT%T"), end = format(end_time, "%FT%T"))
-  saveRDS(list(bounds = bounds, speeches = speeches), "data/raw/sitting-details.rds")
-}
-sitting_details <- readRDS("data/raw/sitting-details.rds")
+# An empty speaker list can mean zero speeches or a missing register.
+empty <- setdiff(urls, speeches$meeting_url)
+missing <- keep(empty, function(url) {
+  record <- jsonlite::fromJSON(paste0(url, "?json=TRUE"))
+  !any(map_lgl(record$content$past_debates, ~ is.data.frame(.x) && nrow(.x) > 0))
+})
+bounds <- bounds |>
+  transmute(meeting_url, state, has_debate_log = !meeting_url %in% missing,
+            start = start_time, end = end_time)
 ```
 
 ```{r}
 #| label: simple-sitting-months
 #| code-summary: Show the monthly sitting and speech calculations
 sessions <- sessions |>
-  inner_join(sitting_details$bounds, by = "meeting_url") |>
+  inner_join(bounds, by = "meeting_url") |>
   filter(state == "fertig") |>
   mutate(year = year(date), month = month(date))
 
 logs <- sessions |> filter(has_debate_log) |> select(meeting_url, year, month)
-talks <- sitting_details$speeches |>
+talks <- speeches |>
   filter(status == "fertig") |>
   distinct(meeting_url, debate_id, speech_nr, .keep_all = TRUE) |>
   inner_join(logs, by = "meeting_url") |>
@@ -765,7 +702,7 @@ For the duration panel I split each interval into calendar days before adding up
 #| code-summary: "Split overnight sittings and calculate median hours per day"
 tz <- "Europe/Vienna"
 clocks <- sessions |>
-  mutate(across(c(start, end), ~ ymd_hms(.x, tz = tz)),
+  mutate(across(c(start, end), ~ force_tz(.x, tzone = tz)),
          dates = map2(date, meeting_title, sitting_dates),
          valid = end > start & end <= start + dhours(24) &
            as_date(start) == date & map_vec(dates, max) <= as_date(end - 1),
@@ -796,8 +733,8 @@ december_2026 <- filter(simple_sittings, year == 2026, month == 12)
 ```{r}
 #| label: fig-sitting-speeches
 #| fig-height: 6.7
-#| fig-cap: "Sitting duration, speech length and speech frequency by month. Each circle represents one year from 2004 to 2025. Red circles mark Nationalrat election years. Gold diamonds show each month of 2026 with a sitting. The Nationalrat did not sit in August 2026."
-#| fig-alt: "Three panels show monthly boxplots of year-level sitting hours, speech duration and speech counts. Red circles mark election years. Gold diamonds for eleven months show the 2026 values against the 2004–2025 distributions."
+#| fig-cap: "Sitting duration, speech length and speech frequency by month. Each circle represents one year from 1997 to 2025. Red circles mark Nationalrat election years. Gold diamonds show each month of 2026 with a sitting. The Nationalrat did not sit in August 2026."
+#| fig-alt: "Three panels show monthly boxplots of year-level sitting hours, speech duration and speech counts. Red circles mark election years. Gold diamonds for eleven months show the 2026 values against the 1997–2025 distributions."
 #| code-summary: "Graph: sitting hours, speech duration and contributions per sitting"
 measures <- c(
   median_hours = "Median hours per sitting day",
@@ -805,6 +742,7 @@ measures <- c(
   mean_contributions = "Mean spoken contributions per numbered sitting"
 )
 points <- simple_sittings |>
+  filter(year >= 1997) |>
   mutate(rush_period = case_when(
     month %in% 6:7 ~ "June–July",
     month %in% 11:12 ~ "November–December",
@@ -818,16 +756,16 @@ speech_plot <- monthly_boxplot(points) +
   facet_wrap(vars(measure), ncol = 1, scales = "free_y") +
   theme(strip.text = element_text(hjust = 0, face = "bold"))
 speech_plot |>
-  with_snapshot_note(snapshot_note, "Boxes and circles cover 2004–2025.")
+  with_source_note(source_note, "Boxes and circles cover 1997–2025.")
 ```
 
 Across the three regular sittings on 9–11 December 2026, the median sitting day lasted **`r rate(december_2026$median_hours)` hours**. The median contribution lasted **`r rate(december_2026$median_speech_minutes)` minutes**, and each sitting averaged **`r rate(december_2026$mean_contributions)` contributions**.
 
-The boxes give each year from 2004 to 2025 equal weight. Each box spans the middle half of the yearly values, and the whiskers reach the furthest observations within 1.5 interquartile ranges of the quartiles. August has very few sittings, so its boxes tell us little about a typical year.
+The boxes give each year from 1997 to 2025 equal weight. Each box spans the middle half of the yearly values, and the whiskers reach the furthest observations within 1.5 interquartile ranges of the quartiles. August has very few sittings, so its boxes tell us little about a typical year.
 
 # Does the pattern hold across terms?
 
-A term can start or end just before a busy month. The first and last terms also cover only part of their legislative periods, so I treat the differences as descriptive.
+A term can start or end just before a busy month. The XXVIII term is still under way. I use all observed votes in each term, including 1996.
 
 ```{r}
 #| label: fig-legislative-periods
@@ -836,7 +774,7 @@ A term can start or end just before a busy month. The first and last terms also 
 #| fig-alt: "The relative weight of summer and year-end bill counts varies by legislative period."
 #| code-summary: "Graph: summer and year-end shares by legislative period"
 terms <- passed |>
-  filter(between(date, ymd("2004-01-01"), as_of)) |>
+  mutate(date = date_passed) |>
   distinct(item_url, .keep_all = TRUE) |>
   summarise(june_july = mean(month(date) %in% 6:7),
             nov_dec = mean(month(date) %in% 11:12), .by = legis_period) |>
@@ -845,7 +783,7 @@ terms <- passed |>
 
 term_plot <- terms |>
   mutate(period = str_c(as.roman(legis_period), case_when(
-    ongoing ~ " *", legis_period == 22L ~ " †", TRUE ~ ""))) |>
+    ongoing ~ " *", TRUE ~ ""))) |>
   pivot_longer(c(june_july, nov_dec), names_to = "window", values_to = "share") |>
   mutate(window = recode_values(window, from = c("june_july", "nov_dec"),
                                 to = c("June–July", "November–December"))) |>
@@ -856,23 +794,12 @@ term_plot <- terms |>
   scale_colour_manual(values = plot_colours[1:2]) +
   scale_shape_manual(values = c(16, 17)) +
   labs(x = "Share of bills passed in the legislative period", y = NULL,
-       colour = NULL, shape = NULL, caption = "* XXVIII includes December 2026.   † XXII starts here in 2004.") +
+       colour = NULL, shape = NULL, caption = "* XXVIII is ongoing. The term comparison includes 1996.") +
   seasonality_theme() +
   theme(panel.grid.major.x = element_line(colour = "#E8EDF2"))
-with_snapshot_note(term_plot, snapshot_note)
+with_source_note(term_plot, source_note)
 ```
 
 # Conclusion
 
-July and December stand out even after accounting for the number of sitting days. Government submissions tend to peak a month earlier. A busy voting day tells us little about the time spent on a bill. To measure that, I would need to compare each bill’s introduction date with its third-reading date.
-
-```{r}
-#| label: export-tables
-#| code-summary: "Export the three summary tables when export_tables is enabled"
-if (params$export_tables) {
-  dir.create("data/derived", recursive = TRUE, showWarnings = FALSE)
-  write_csv(bill_months, "data/derived/bill_months.csv")
-  write_csv(simple_sittings, "data/derived/sitting_year_month.csv")
-  write_csv(terms, "data/derived/terms.csv")
-}
-```
+July and December stand out even after accounting for the number of sitting days. Government submissions tend to peak a month earlier. A busy voting day tells us little about the time spent on a bill. The two dates in the initiative table let us measure elapsed days. They cannot tell us how much scrutiny a bill received.
