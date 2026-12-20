@@ -26,176 +26,63 @@ knitr:
 #| label: packages
 #| include: false
 suppressPackageStartupMessages(library(tidyverse))
+dir.create("data/raw", recursive = TRUE, showWarnings = FALSE)
 ```
 
 ```{r}
-#| label: retrieve-data
+#| label: parliamentary-lists
 #| include: false
-if (params$refresh) local({
-  suppressPackageStartupMessages({
-    library(ParlAT)
-    library(tidyverse)
-  })
-  as_of <- ymd("2026-12-12")
-  raw_dir <- "data/raw"
-  dir.create(raw_dir, recursive = TRUE, showWarnings = FALSE)
-  periods <- 22:28
-  items <- map(periods, function(period) {
-    message("Decisions, GP ", period)
-    get_items(institution = "NR", legis_period = period, item = "BNR",
-              type_doc = "BNR", echo = FALSE) |>
-      as_tibble() |>
-      filter(type_doc == "BNR") |>
-      distinct()
-  }) |> list_rbind()
-  meetings <- map(periods, function(period) {
-    message("Sittings, GP ", period)
-    get_plenary_meetings(institution = "NR", legis_period = period,
-                        meeting_and_activities = "meetings") |>
-      filter(is.na(date) | date <= as_of)
-  }) |> list_rbind()
-  period_dates <- as_tibble(get_legis_periods(legis_period = periods)) |>
-    select(legis_period, date_start, date_end)
-  stopifnot(!anyDuplicated(items$item_url), !anyNA(items$item_url),
-            all(periods %in% as.integer(as.roman(items$legis_period))),
-            all(periods %in% as.integer(meetings$legis_period)))
-  snapshot <- list(
-    as_of = as_of,
-    retrieved_at = Sys.time(),
-    parlat_version = as.character(packageVersion("ParlAT")),
-    parlat_sha = packageDescription("ParlAT")$RemoteSha,
-    items = select(items, legis_period, date, item_url),
-    meetings = select(meetings, legis_period, date, meeting_number, meeting_title,
-                      meeting_type, session_type, meeting_url),
-    period_dates = period_dates
-  )
-  temporary <- tempfile(tmpdir = raw_dir)
-  saveRDS(snapshot, temporary, compress = "xz")
-  stopifnot(file.rename(temporary, file.path(raw_dir, "parliament.rds")))
-})
-```
-
-```{r}
-#| label: retrieve-government-bills
-#| include: false
-if (params$refresh) local({
-  suppressPackageStartupMessages({
-    library(ParlAT)
-    library(tidyverse)
-  })
+as_of <- ymd("2026-12-12")
+if (params$refresh) {
+  library(ParlAT)
+  bnr <- get_items(institution = "NR", legis_period = 22:28, item = "BNR", type_doc = "BNR") |>
+    select(item_url, date, legis_period)
+  bills <- get_items(institution = "NR", legis_period = 22:28, item = "RV", type_doc = "RV") |>
+    filter(type_doc_long == "Regierungsvorlage: Bundes(verfassungs)gesetz", date <= as_of) |>
+    select(item_url, date, legis_period)
+  meetings <- get_plenary_meetings(institution = "NR", legis_period = 22:28,
+                                   meeting_and_activities = "meetings") |>
+    filter(date <= as_of)
+  periods <- get_legis_periods(legis_period = 22:28)
+  saveRDS(list(items = bnr, meetings = meetings, period_dates = periods, as_of = as_of),
+          "data/raw/parliament.rds")
+  saveRDS(bills, "data/raw/government-bills.rds")
+} else {
   snapshot <- readRDS("data/raw/parliament.rds")
-  periods <- as.integer(snapshot$period_dates$legis_period)
-  bills <- map(periods, function(period) {
-    get_items(institution = "NR", legis_period = period, item = "RV", echo = FALSE) |>
-      as_tibble() |>
-      filter(type_doc == "RV", type_doc_long == "Regierungsvorlage: Bundes(verfassungs)gesetz") |>
-      distinct(item_url, date, legis_period)
-  }) |> list_rbind()
-  stopifnot(!anyNA(bills$date), !anyNA(bills$item_url), !anyDuplicated(bills$item_url),
-            all(as.character(as.roman(periods)) %in% bills$legis_period))
-  bills <- filter(bills, date <= snapshot$as_of)
-  attr(bills, "snapshot_retrieved_at") <- snapshot$retrieved_at
-  attr(bills, "retrieved_at") <- Sys.time()
-  temporary <- tempfile(tmpdir = "data/raw")
-  saveRDS(bills, temporary, compress = "xz")
-  stopifnot(file.rename(temporary, "data/raw/government-bills.rds"))
-})
+  bnr <- snapshot$items
+  meetings <- snapshot$meetings
+  periods <- snapshot$period_dates
+  bills <- readRDS("data/raw/government-bills.rds")
+}
+election_years <- year(periods$date_start)
 ```
 
 ```{r}
-#| label: retrieve-sittings
+#| label: monthly-counts
 #| include: false
-if (params$refresh) local({
-  suppressPackageStartupMessages({
-    library(tidyverse)
-    library(httr2)
-  })
-  snapshot <- readRDS("data/raw/parliament.rds")
-  requests_needed <- snapshot$meetings |>
-    filter(!is.na(date), date >= as.Date("2004-01-01"), !is.na(meeting_number)) |>
-    distinct(meeting_url) |>
-    pull(meeting_url)
-  keys <- str_replace(str_extract(requests_needed, "[IVXLCDM]+/NRSITZ/[0-9]+$"), "/NRSITZ/", "-")
-  stopifnot(!anyNA(keys), !anyDuplicated(keys))
-  cache <- "data/raw/sitting-cache"
-  dir.create(cache, recursive = TRUE, showWarnings = FALSE)
-  paths <- set_names(file.path(cache, paste0(keys, ".rds")), requests_needed)
+monthly_counts <- function(items) {
+  items |>
+    filter(between(date, ymd("2004-01-01"), as_of)) |>
+    distinct(item_url, .keep_all = TRUE) |>
+    count(year = year(date), month = month(date)) |>
+    complete(year = 2004:2026, month = 1:12, fill = list(n = 0L))
+}
 
-  parse_sitting <- function(response, url) {
-    # This is the official detail JSON returned for the URL used by
-    # ParlAT::get_plenary_meeting_details(), fetched once per sitting.
-    x <- resp_body_json(response, simplifyVector = TRUE)$content
-    stopifnot(identical(first(x$ityp), "NRSITZ"))
-    info <- as_tibble(x$info)
-    if (all(c("starttime", "endtime", "state") %in% names(info))) {
-      info <- info |>
-        filter(!is.na(state)) |>
-        select(starttime, endtime, state) |>
-        distinct()
-    }
-    bounds <- tibble(meeting_url = url, start = first(info$starttime %||% character()),
-                     end = first(info$endtime %||% character()), state = first(info$state %||% character()))
-    stopifnot(nrow(info) <= 1L)
-
-    debates <- x$past_debates
-    # The endpoint wraps the debate table in a list in the observed series.
-    if (!is.data.frame(debates)) {
-      debates <- first(keep(debates %||% list(), is.data.frame))
-    }
-    speeches <- tibble(debate_id = integer(), speech_nr = integer(),
-                       status = character(), speech_type = character(), duration = character())
-    if (is.data.frame(debates) && nrow(debates)) {
-      speeches <- map2(debates$speeches, debates$id, function(rows, id) {
-        if (!is.matrix(rows) || !nrow(rows)) return(NULL)
-        stopifnot(ncol(rows) >= 8L)
-        tibble(debate_id = as.integer(id), speech_nr = as.integer(rows[, 1]),
-               status = rows[, 2], speech_type = rows[, 6], duration = rows[, 8])
-      }) |> list_rbind(ptype = speeches)
-    }
-    bounds$has_debate_log <- is.data.frame(debates) && nrow(debates) > 0
-    list(bounds = bounds, speeches = mutate(speeches, meeting_url = url))
-  }
-
-  pending <- paths[!file.exists(paths)]
-  batches <- split(pending, ceiling(seq_along(pending) / 50L))
-  iwalk(batches, function(batch_paths, batch) {
-    message("Sitting details, batch ", batch, "/", length(batches))
-    urls <- names(batch_paths)
-    requests <- map(urls, ~ request(.x) |>
-                      req_url_query(json = "TRUE") |>
-                      req_user_agent("Legal Seasonality (werk.statt.codes)") |>
-                      req_timeout(45) |>
-                      req_retry(max_tries = 3))
-    responses <- req_perform_parallel(requests, on_error = "continue",
-                                      max_active = 6, progress = FALSE)
-    walk(which(map_lgl(responses, ~ inherits(.x, "httr2_response"))), function(i) {
-      record <- parse_sitting(responses[[i]], urls[i])
-      temporary <- tempfile(tmpdir = cache)
-      saveRDS(record, temporary)
-      stopifnot(file.rename(temporary, batch_paths[i]))
-    })
-  })
-  missing <- paths[!file.exists(paths)]
-  if (length(missing)) {
-    stop(length(missing), " sitting records missing. Retry to resume. First: ",
-         names(missing)[1], call. = FALSE)
-  }
-  records <- map(unname(paths), readRDS)
-  activity <- list(
-    snapshot_retrieved_at = snapshot$retrieved_at,
-    retrieved_at = Sys.time(),
-    bounds = map(records, "bounds") |> list_rbind(),
-    speeches = map(records, "speeches") |> list_rbind()
-  )
-  temporary <- tempfile(tmpdir = "data/raw")
-  saveRDS(activity, temporary, compress = "xz")
-  stopifnot(file.rename(temporary, "data/raw/sitting-details.rds"))
-})
+bill_months <- monthly_counts(bnr) |>
+  rename(decisions = n) |>
+  left_join(monthly_counts(bills), by = c("year", "month")) |>
+  rename(submitted = n) |>
+  mutate(election_year = year %in% election_years,
+         share_observed = decisions / sum(decisions),
+         rush_period = case_when(month %in% 6:7 ~ "June–July",
+                                 month %in% 11:12 ~ "November–December",
+                                 TRUE ~ "Other months"), .by = year)
 ```
 
 ```{r}
-#| label: clean-data
+#| label: sitting-days
 #| include: false
+# Some sitting titles list several dates under a single number.
 german_months <- c(
   "Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli",
   "August", "September", "Oktober", "November", "Dezember"
@@ -215,301 +102,25 @@ sitting_dates <- function(date, title) {
   })
   sort(unique(c(date, do.call(c, days))))
 }
-
-speech_seconds <- function(duration) {
-  parts <- str_match(str_trim(duration), "^(?:(\\d+):)?(\\d+):([0-5]\\d)$")
-  coalesce(as.integer(parts[, 2]), 0L) * 3600L +
-    as.integer(parts[, 3]) * 60L + as.integer(parts[, 4])
-}
-```
-
-```{r}
-#| label: plots
-#| include: false
-plot_colours <- c(
-  "June–July" = "#247974",
-  "November–December" = "#9A452C",
-  "Other months" = "#71869B"
-)
-percent <- scales::label_percent(accuracy = 1)
-month_axis <- scale_x_continuous(breaks = 1:12, labels = month.abb)
-
-seasonality_theme <- function() {
-  theme_minimal(base_size = 12) +
-    theme(
-      panel.grid.minor = element_blank(),
-      panel.grid.major.x = element_blank(),
-      legend.position = "bottom",
-      plot.title.position = "plot",
-      plot.caption.position = "plot",
-      plot.caption = element_text(colour = "#4B5563", hjust = 0, size = 9, margin = margin(t = 8)),
-      plot.title = element_text(face = "bold", colour = "#172A3C"),
-      axis.text = element_text(colour = "#334155"),
-      plot.background = element_rect(fill = "white", colour = NA),
-      plot.margin = margin(11, 12, 8, 12)
-    )
-}
-
-with_snapshot_note <- function(plot, note, key = NULL) {
-  lines <- c(key, plot$labels$caption, note)
-  plot + labs(caption = str_c(lines, collapse = "\n"))
-}
-
-year_marker <- function(data, mapping) {
-  geom_point(data = data, mapping = mapping, inherit.aes = FALSE,
-             shape = 23, fill = "#FFD044", colour = "#172A3C", size = 3.8, stroke = .8)
-}
-
-plot_monthly_cycle <- function(profile, current) {
-  ggplot(profile, aes(month, mean_share, fill = rush_period)) +
-    geom_col(width = 0.73) +
-    year_marker(current, aes(month, share_observed)) +
-    month_axis +
-    scale_y_continuous(labels = percent, expand = expansion(mult = c(.065, .08))) +
-    scale_fill_manual(values = plot_colours, guide = "none") +
-    labs(x = NULL, y = "Share of decisions in the year") +
-    seasonality_theme()
-}
-
-plot_sitting_intensity <- function(profile, current) {
-  baseline <- sum(profile$decisions) / sum(profile$sitting_days)
-  data <- bind_rows(
-    transmute(profile, month, rush_period, sitting_days = mean_sitting_days, per_sitting_day,
-              highlight = FALSE),
-    transmute(current, month, rush_period, sitting_days, per_sitting_day, highlight = TRUE)
-  ) |>
-    pivot_longer(c(sitting_days, per_sitting_day), names_to = "measure") |>
-    mutate(measure = factor(measure, levels = c("sitting_days", "per_sitting_day"),
-                            labels = c("Sitting days per month", "Decisions per sitting day")))
-
-  ggplot(filter(data, !highlight), aes(month, value, fill = rush_period)) +
-    geom_col(width = .73, na.rm = TRUE) +
-    geom_hline(data = filter(data, measure == "Decisions per sitting day") |>
-                 distinct(measure) |> mutate(baseline = baseline),
-               aes(yintercept = baseline), linetype = "dashed", colour = "#344A5E") +
-    year_marker(filter(data, highlight, !is.na(value)), aes(month, value)) +
-    facet_wrap(vars(measure), ncol = 1, scales = "free_y") +
-    month_axis +
-    scale_y_continuous(expand = expansion(mult = c(.065, .08))) +
-    scale_fill_manual(values = plot_colours, guide = "none") +
-    labs(x = NULL, y = NULL, caption = "Dashed line shows the 2004–2025 rate across all months.") +
-    seasonality_theme() +
-    theme(strip.text = element_text(hjust = 0, face = "bold"))
-}
-
-# Reserve the centre for the current year so ties remain visible.
-boxplot_points <- function(data) {
-  data |>
-    mutate(
-      year_type = case_when(
-        year == 2026 ~ "2026",
-        year %in% election_years ~ "Nationalrat election year",
-        TRUE ~ "Other years"
-      )
-    ) |>
-    mutate(
-      # Spread equal counts across their side of the month, especially at zero.
-      offset = if (n() > 1) {
-        seq(.11, .38, length.out = n())[row_number(year)]
-      } else {
-        .13 + (year %% 5) * .045
-      },
-      x = case_when(
-        year == 2026 ~ month,
-        year %in% election_years ~ month - offset,
-        TRUE ~ month + offset
-      ),
-      .by = c(month, year_type, value, any_of("measure"))
-    )
-}
-
-monthly_boxplot <- function(points, background = NULL, facet_elections = FALSE) {
-  types <- c("Other years", "Nationalrat election year", "2026")
-  boxes <- if (facet_elections) {
-    geom_boxplot(aes(linetype = "Median number of decisions"), fill = NA, width = .36,
-                 linewidth = .45, outlier.shape = NA, na.rm = TRUE, key_glyph = "path")
-  } else {
-    geom_boxplot(aes(fill = rush_period), width = .56, alpha = .35, linewidth = .45,
-                 outlier.shape = NA, na.rm = TRUE)
-  }
-  current_colour <- if (facet_elections) "#F5C400" else "#172A3C"
-  current_shape <- if (facet_elections) 16 else 23
-  current_size <- if (facet_elections) 2 else 3.6
-  ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
-    background +
-    boxes +
-    geom_point(data = points, aes(x = x, colour = year_type, shape = year_type, size = year_type),
-               fill = "#FFD044", stroke = .65, na.rm = TRUE) +
-    scale_colour_manual(NULL, limits = types, values = c("#294C69", "#D43819", current_colour)) +
-    scale_shape_manual(NULL, limits = types, values = c(16, 16, current_shape)) +
-    scale_size_manual(NULL, limits = types, values = c(1.6, 2, current_size)) +
-    (if (!facet_elections) scale_fill_manual(values = plot_colours, guide = "none")) +
-    month_axis +
-    scale_y_continuous(expand = expansion(mult = c(.065, .08))) +
-    labs(x = NULL, y = NULL) +
-    seasonality_theme() +
-    theme(legend.margin = margin(0, 0, 0, 0))
-}
-
-plot_bill_counts <- function(months, measure, title, axis, facet_elections = FALSE) {
-  points <- months |>
-    mutate(value = {{ measure }}) |>
-    boxplot_points()
-  background <- NULL
-  if (facet_elections) {
-    # Leave a gap between months for the median values.
-    points <- mutate(points, x = month + .72 * (x - month))
-    # Omitting the facet column repeats the same observations behind both groups.
-    background <- geom_point(data = points, aes(x = x), colour = "#C4C9CE",
-                             size = 1.55, show.legend = FALSE)
-    points <- points |>
-      mutate(election_group = factor(election_year, levels = c(FALSE, TRUE),
-                                     labels = c("Non-election years", "Election years")))
-  }
-  # Label the most recent maximum within each month and panel.
-  maxima <- points |>
-    arrange(desc(year)) |>
-    slice_max(value, by = c(month, any_of("election_group")), with_ties = FALSE)
-  if (facet_elections) {
-    maxima <- filter(maxima, (election_year & month %in% 5:7) |
-                              (!election_year & month %in% c(7, 9:12)))
-  }
-  gap <- max(points$value) * .06
-  plot <- monthly_boxplot(points, background, facet_elections) +
-    geom_segment(data = maxima, aes(x = x, xend = x, yend = value + gap * .6),
-                 colour = "#6C7E8F", linewidth = .32) +
-    geom_text(data = maxima, aes(x = x, y = value + gap, label = year),
-              colour = "#18334B", size = 3.2, fontface = if (facet_elections) "plain" else "bold") +
-    labs(title = title, y = axis)
-
-  if (facet_elections) {
-    # Place the median at the end of the line opposite the coloured circles.
-    medians <- points |>
-      filter(year < 2026) |>
-      summarise(value = median(value), .by = c(month, election_group, election_year)) |>
-      mutate(x = month + if_else(election_year, .265, -.265),
-             align = if_else(election_year, 0, 1),
-             label = if_else(month == 12 & !election_year, str_c("Median ", value), as.character(value)))
-    plot <- plot +
-      scale_linetype_manual(NULL, values = "solid") +
-      guides(
-        colour = guide_legend(order = 1), shape = guide_legend(order = 1),
-        size = guide_legend(order = 1),
-        linetype = guide_legend(order = 2, override.aes = list(linewidth = .9, alpha = 1))
-      ) +
-      geom_text(data = medians, aes(x = x, label = label, hjust = align),
-                size = 3, fontface = "bold", colour = "#172A3C") +
-      facet_wrap(vars(election_group), ncol = 1, axes = "all_x") +
-      theme(
-        plot.subtitle = ggtext::element_textbox_simple(
-          hjust = 0, width = grid::unit(.9, "npc"),
-          lineheight = 1.15, margin = margin(t = 4, b = 10)
-        ),
-        legend.position = "top",
-        legend.justification = "left",
-        legend.location = "plot",
-        legend.box.spacing = grid::unit(4, "pt"),
-        strip.text = element_text(hjust = 0, face = "bold")
-      )
-  }
-  plot
-}
-
-plot_sitting_speeches <- function(year_month) {
-  measures <- c(
-    median_hours = "Median hours per sitting day",
-    median_speech_minutes = "Median minutes per spoken contribution",
-    mean_contributions = "Mean spoken contributions per numbered sitting"
-  )
-  points <- year_month |>
-    mutate(rush_period = case_when(
-      month %in% 6:7 ~ "June–July",
-      month %in% 11:12 ~ "November–December",
-      TRUE ~ "Other months"
-    )) |>
-    pivot_longer(all_of(names(measures)), names_to = "measure") |>
-    mutate(measure = factor(measure, levels = names(measures), labels = unname(measures))) |>
-    boxplot_points()
-
-  monthly_boxplot(points) +
-    facet_wrap(vars(measure), ncol = 1, scales = "free_y") +
-    theme(strip.text = element_text(hjust = 0, face = "bold"))
-}
-
-plot_periods <- function(profile) {
-  profile |>
-    mutate(period = str_c(as.roman(legis_period), case_when(
-      ongoing ~ " *", legis_period == 22L ~ " †", TRUE ~ ""))) |>
-    pivot_longer(c(june_july, nov_dec), names_to = "window", values_to = "share") |>
-    mutate(window = recode_values(window, from = c("june_july", "nov_dec"),
-                                  to = c("June–July", "November–December"))) |>
-    ggplot(aes(share, fct_inorder(period), colour = window, shape = window)) +
-    geom_point(size = 3.4, position = position_dodge(width = .5)) +
-    scale_x_continuous(labels = percent, limits = c(0, NA),
-                       expand = expansion(mult = c(0, .12))) +
-    scale_colour_manual(values = plot_colours[1:2]) +
-    scale_shape_manual(values = c(16, 17)) +
-    labs(x = "Share of decisions in the legislative period", y = NULL,
-         colour = NULL, shape = NULL, caption = "* XXVIII includes December 2026.   † XXII starts here in 2004.") +
-    seasonality_theme() +
-    theme(panel.grid.major.x = element_line(colour = "#E8EDF2"))
-}
-```
-
-```{r}
-#| label: inputs
-#| include: false
-snapshot <- readRDS("data/raw/parliament.rds")
-bills <- readRDS("data/raw/government-bills.rds")
-sitting_details <- readRDS("data/raw/sitting-details.rds")
-stopifnot(identical(snapshot$retrieved_at, attr(bills, "snapshot_retrieved_at")),
-          identical(snapshot$retrieved_at, sitting_details$snapshot_retrieved_at))
-election_years <- year(snapshot$period_dates$date_start)
-pct <- scales::label_percent(accuracy = 0.1)
-number <- scales::label_number(accuracy = 1, big.mark = ",")
-rate <- scales::label_number(accuracy = 0.1)
-```
-
-```{r}
-#| label: simple-bnr-counts
-#| include: false
-# One row per dossier, using the date in get_items().
-monthly_counts <- function(items) {
-  items |>
-    filter(between(date, ymd("2004-01-01"), snapshot$as_of)) |>
-    distinct(item_url, .keep_all = TRUE) |>
-    count(year = year(date), month = month(date)) |>
-    complete(year = 2004:2026, month = 1:12, fill = list(n = 0L))
-}
-
-bnr_months <- monthly_counts(snapshot$items) |> rename(bnr = n)
-rv_months <- monthly_counts(bills) |> rename(submitted = n)
-
-# Count calendar days once, including continuation dates in sitting titles.
-calendar_days <- snapshot$meetings |>
+calendar_days <- meetings |>
   filter(!is.na(meeting_number), !is.na(date)) |>
   transmute(date = map2(date, meeting_title, sitting_dates)) |>
   unnest_longer(date) |>
-  filter(between(date, ymd("2004-01-01"), snapshot$as_of)) |>
+  filter(between(date, ymd("2004-01-01"), as_of)) |>
   distinct(date)
-
-bill_months <- bnr_months |>
-  rename(decisions = bnr) |>
-  left_join(rv_months, by = c("year", "month")) |>
+bill_months <- bill_months |>
   left_join(count(calendar_days, year = year(date), month = month(date), name = "sitting_days"),
             by = c("year", "month")) |>
   mutate(sitting_days = coalesce(sitting_days, 0L),
-         per_sitting_day = decisions / na_if(sitting_days, 0L),
-         share_observed = decisions / sum(decisions),
-         election_year = year %in% election_years,
-         rush_period = case_when(month %in% 6:7 ~ "June–July",
-                                 month %in% 11:12 ~ "November–December",
-                                 TRUE ~ "Other months"), .by = year)
+         per_sitting_day = decisions / na_if(sitting_days, 0L))
 ```
 
 ```{r}
-#| label: monthly-summary
+#| label: article-values
 #| include: false
+pct <- scales::label_percent(accuracy = 0.1)
+number <- scales::label_number(accuracy = 1, big.mark = ",")
+rate <- scales::label_number(accuracy = 0.1)
 history <- filter(bill_months, year < 2026)
 current <- filter(bill_months, year == 2026)
 december <- filter(current, month == 12)
@@ -518,13 +129,13 @@ profile <- history |>
   summarise(mean_share = mean(share_observed),
             mean_sitting_days = mean(sitting_days),
             per_sitting_day = sum(decisions) / sum(sitting_days),
-            decisions = sum(decisions), sitting_days = sum(sitting_days),
             .by = c(month, rush_period))
 other_months <- filter(history, month != 12)
 other_rate <- sum(other_months$decisions) / sum(other_months$sitting_days)
 last_sitting <- max(calendar_days$date)
-snapshot_note <- str_c("Nationalrat  ·  Last sitting: ", format(last_sitting, "%d %b %Y"),
-                       "  ·  Data as of ", format(snapshot$as_of, "%d %b %Y"))
+snapshot_note <- paste0("Austrian Parliament via {ParlAT}  ·  Last sitting ", format(last_sitting, "%d %b %Y"),
+                        "  ·  Data as of ", format(as_of, "%d %b %Y"),
+                        "\nAnalysis by Roland Schmidt  |  @zoowalk.bsky.social  |  https://werk.statt.codes")
 bar_key <- "Bars show 2004–2025. Gold diamonds show 2026."
 adoption_key <- "Each BNR (Beschluss des Nationalrates) counts once, including treaty approvals and repeat votes."
 election_comparison <- bill_months |>
@@ -539,6 +150,41 @@ year_end_counts <- bill_months |>
 year_end_range <- function(counts) str_c(range(counts), collapse = "–")
 ```
 
+```{r}
+#| label: chart-style
+#| include: false
+plot_colours <- c(
+  "June–July" = "#247974",
+  "November–December" = "#9A452C",
+  "Other months" = "#71869B"
+)
+percent <- scales::label_percent(accuracy = 1)
+month_axis <- scale_x_continuous(breaks = 1:12, labels = month.abb)
+
+theme_set(theme_minimal(base_size = 12) +
+  theme(panel.grid.minor = element_blank(), panel.grid.major.x = element_blank(),
+        legend.position = "bottom", plot.title.position = "plot", plot.caption.position = "plot",
+        plot.caption = element_text(hjust = 0, size = 9, colour = "#4B5563"),
+        plot.title = element_text(face = "bold", colour = "#172A3C"),
+        strip.text = element_text(hjust = 0, face = "bold"),
+        plot.background = element_rect(fill = "white", colour = NA)))
+
+# Shared styling for the counts and speech panels.
+monthly_boxes <- function(data) {
+  ggplot(data, aes(month, value, group = month)) +
+    geom_boxplot(data = filter(data, year < 2026), aes(fill = rush_period), width = .56, alpha = .35, outlier.shape = NA, na.rm = TRUE) +
+    geom_point(data = filter(data, year < 2026), aes(colour = election_year), position = position_jitter(width = .23, height = 0, seed = 7),
+               size = 1.7, na.rm = TRUE) +
+    geom_point(data = filter(data, year == 2026), aes(shape = "2026"),
+               fill = "#FFD044", size = 3.4, na.rm = TRUE) +
+    scale_colour_manual(NULL, values = c("#294C69", "#D43819"),
+                        labels = c("Other years", "Nationalrat election year")) +
+    scale_shape_manual(NULL, values = 23) +
+    scale_fill_manual(values = plot_colours, guide = "none") +
+    month_axis + labs(x = NULL, y = NULL, caption = snapshot_note)
+}
+```
+
 What caught my eye in [ORF’s account](https://orf.at/stories/3450726/) of the Austrian government’s *Herbst der Ergebnisse* (“autumn of results”) was how much of that autumn came down to three days in December. On 9 December 2026, [Chancellor Christian Stocker](https://www.bundeskanzleramt.gv.at/bundeskanzleramt/nachrichten-der-bundesregierung/2026/12/bundeskanzler-stocker-bundesregierung-hat-herbst-der-ergebnisse-geliefert.html) said the government had put **40 proposals** before Parliament for a vote that week.
 
 By the time the Nationalrat closed its [last scheduled sitting of the year](https://www.parlament.gv.at/aktuelles/mediathek/XXVIII/NRSITZ/114?DEBATTE=400) on 11 December, MPs had taken **`r december$decisions` decisions in three days**. They voted to [reform military and civilian service](https://www.parlament.gv.at/aktuelles/pk/jahr_2026/pk1211) and to [allow pharmacists to administer vaccines](https://www.parlament.gv.at/aktuelles/pk/jahr_2026/pk1232), among other things. I counted every decision coded `BNR` from 9 to 11 December. The government’s 40 proposals and Parliament’s decisions cover different business. BNR includes parliamentary initiatives, treaty approvals and repeat votes as well as decisions on government bills.
@@ -549,7 +195,7 @@ Is that a lot for December? I wanted to see how those three days compared with p
 
 **December 2026 was busy even by December standards.** Only `r sum(profile_decembers$decisions > december$decisions)` of the 22 previous Decembers recorded more decisions. The two busiest months in the average year were July and December. Together they accounted for **`r pct(sum(profile$mean_share[profile$month %in% c(7, 12)]))`** of annual decisions.
 
-**The peaks in government submissions came a month earlier.** The government typically tabled the most bills in November and June. The 2026 figures run through `r format(snapshot$as_of, "%d %B")`.
+**The peaks in government submissions came a month earlier.** The government typically tabled the most bills in November and June. The 2026 figures run through `r format(as_of, "%d %B")`.
 
 ```{r}
 #| label: tbl-seasonal-peaks
@@ -587,14 +233,32 @@ From 2004 to 2025, the Nationalrat took a median of **`r median(profile_december
 The red circles mark the six [Nationalrat election years](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html) in the sample. Every election took place in September or October. The blue circles show the other complete years. Each box summarises all 22 complete years. I use the year of each new term’s first sitting to flag election years. In this sample all six elections and their corresponding first sittings fell in the same calendar year.
 
 ```{r}
+#| ref.label: [parliamentary-lists, monthly-counts, chart-style]
+#| eval: false
+#| echo: true
+#| code-fold: true
+#| code-summary: Show the ParlAT queries, monthly counts and shared chart styling
+```
+
+```{r}
 #| label: fig-adopted-bills
 #| fig-width: 8.6
 #| fig-height: 5.4
 #| fig-cap: "Each circle shows the monthly count of Nationalrat decisions (BNR) including treaty approvals and repeat votes. The label marks the year with the highest count."
 #| fig-alt: "Red circles mark election years. December counts cluster between four and six in election years, well below most other Decembers. Gold diamonds show 2026."
-plot_bill_counts(bill_months, decisions, "When does the Nationalrat take its decisions?",
-                 "Nationalrat decisions per month") |>
-  with_snapshot_note(snapshot_note, c(adoption_key, "Boxes and circles cover 2004–2025. Years mark monthly maxima."))
+#| echo: true
+#| code-fold: true
+maxima <- function(data) {
+  data |> arrange(desc(year)) |> slice_max(value, by = month, with_ties = FALSE)
+}
+
+bill_months |>
+  mutate(value = decisions) |>
+  monthly_boxes() +
+  geom_text(data = maxima, aes(label = year), vjust = -1, size = 3) +
+  scale_y_continuous(expand = expansion(mult = c(.05, .12))) +
+  labs(title = "When does the Nationalrat take its decisions?", y = "Nationalrat decisions per month",
+       caption = paste(adoption_key, snapshot_note, sep = "\n"))
 ```
 
 ## What changes in an election year?
@@ -607,17 +271,39 @@ In December of the six election years, the Nationalrat took a median of **`r ele
 #| fig-height: 8.4
 #| fig-cap: "Both panels count Nationalrat decisions (BNR) including treaty approvals and repeat votes. The boxes cover 16 non-election years above and six election years below. Grey dots show the other group. Yellow circles mark 2026."
 #| fig-alt: "Yellow circles show 2026. Decisions peak in July and December in non-election years. The autumn peak disappears in election years."
-plot_bill_counts(bill_months, decisions, "When does the Nationalrat take its decisions?",
-                 "Nationalrat decisions per month", facet_elections = TRUE) |>
-  with_snapshot_note(
-    note = c(
-      str_c("Austrian Parliament via {ParlAT}  ·  Last sitting ", format(last_sitting, "%d %b %Y"),
-            "  ·  Data as of ", format(snapshot$as_of, "%d %b %Y")),
-      "Analysis by Roland Schmidt  |  @zoowalk.bsky.social  |  https://werk.statt.codes"
-    ),
-    key = c(adoption_key,
-            "Box labels show medians for 2004–2025. Years mark selected monthly maxima. Grey dots show the other group.")
-  ) +
+#| echo: true
+#| code-fold: true
+panels <- bill_months |>
+  mutate(group = if_else(election_year, "Election years", "Non-election years"),
+         group = factor(group, c("Non-election years", "Election years")),
+         colour = case_when(year == 2026 ~ "2026", election_year ~ "Election year", TRUE ~ "Other years")) |>
+  mutate(x = month + if_else(year == 2026, 0, if_else(election_year, -1, 1) *
+           (.08 + .19 * row_number(year) / (n() + 1))), .by = c(month, colour, decisions))
+medians <- panels |>
+  filter(year < 2026) |>
+  summarise(value = median(decisions), .by = c(month, group, election_year)) |>
+  mutate(label = if_else(month == 12 & !election_year, str_c("Median ", value), as.character(value)))
+peaks <- panels |>
+  filter((election_year & month %in% 5:7) | (!election_year & month %in% c(7, 9:12))) |>
+  arrange(desc(year)) |>
+  slice_max(decisions, by = c(month, group), with_ties = FALSE)
+
+ggplot(filter(panels, year < 2026), aes(month, decisions, group = month)) +
+  geom_point(data = select(panels, -group), aes(x = x), colour = "#C4C9CE", size = 1.5) +
+  geom_boxplot(aes(linetype = "Median number of decisions"), width = .34,
+               fill = NA, outlier.shape = NA, key_glyph = "path") +
+  geom_point(data = panels, aes(x = x, colour = colour), size = 1.8) +
+  geom_text(data = medians, aes(x = month + if_else(election_year, .23, -.23), y = value,
+            label = label, hjust = as.numeric(!election_year)), size = 3, fontface = "bold") +
+  geom_text(data = peaks, aes(x = x, label = year), vjust = -1, size = 3) +
+  facet_wrap(vars(group), ncol = 1, axes = "all_x") +
+  scale_colour_manual(NULL, values = c("Other years" = "#294C69", "Election year" = "#D43819", "2026" = "#F5C400")) +
+  scale_linetype_manual(NULL, values = "solid") + month_axis +
+  scale_y_continuous(expand = expansion(mult = c(.06, .12))) +
+  theme(legend.position = "top", legend.justification = "left",
+        plot.subtitle = ggtext::element_textbox_simple(lineheight = 1.15, margin = margin(t = 5, b = 10))) +
+  labs(title = "When does the Nationalrat take its decisions?", x = NULL, y = "Nationalrat decisions per month",
+       caption = paste(adoption_key, snapshot_note, sep = "\n")) +
   labs(subtitle = str_c(
     "From 2004 to 2025, decisions typically peaked in July and December. ",
     "In November and December combined, the Nationalrat took just ",
@@ -650,13 +336,13 @@ A ministry can draft a proposal (*Ministerialentwurf*). It enters the submission
 #| fig-width: 8.6
 #| fig-height: 5.4
 #| fig-cap: "Government bills (RV, Regierungsvorlagen) by month of receipt in the Nationalrat, regardless of whether they later passed. December 2011 and December 2026 tied at nine bills. The label shows the more recent year."
-#| fig-alt: "Government submissions generally peak in June and November. The red election-year circles sit near zero in November. The gold diamond for November 2026 marks 27 bills."
-plot_bill_counts(bill_months, submitted, "When does the government submit bills to the Nationalrat?",
-                 "Government bills submitted per month") |>
-  with_snapshot_note(str_c("Austrian Parliament via ParlAT  ·  Bills received through ",
-                           format(snapshot$as_of, "%d %b %Y")),
-                     c("Government bills (RV, Regierungsvorlagen) by date of receipt in the Nationalrat, regardless of outcome.",
-                       "Years mark monthly maxima. December 2011 and 2026 tied."))
+bill_months |>
+  mutate(value = submitted) |>
+  monthly_boxes() +
+  geom_text(data = maxima, aes(label = year), vjust = -1, size = 3) +
+  scale_y_continuous(expand = expansion(mult = c(.05, .12))) +
+  labs(title = "When does the government submit bills to the Nationalrat?", y = "Government bills per month",
+       caption = paste("Government bills (RV) by date of receipt, regardless of outcome.", snapshot_note, sep = "\n"))
 ```
 
 The election-year slowdown is already visible in November’s submissions. The government submitted a median of **`r elections$november` bill** in election years and **`r other_years$november` bills** in other years. With six elections, all in autumn, these comparisons alone cannot tell us how much of the difference the election itself explains.
@@ -672,15 +358,12 @@ Across 2004–2025, the Nationalrat took `r number(sum(history$decisions))` deci
 #| fig-height: 4
 #| fig-cap: "The annual legislative cycle. Each complete calendar year has equal weight."
 #| fig-alt: "Monthly bars show mean shares of yearly decisions. Gold diamonds show 2026, with the highest share in December."
-plot_monthly_cycle(profile, current) |> with_snapshot_note(snapshot_note, bar_key)
-```
-
-```{r}
-#| ref.label: simple-bnr-counts
-#| eval: false
-#| echo: true
-#| code-fold: true
-#| code-summary: Show the monthly counts from the ParlAT lists
+ggplot(profile, aes(month, mean_share)) +
+  geom_col(aes(fill = rush_period), width = .73) +
+  geom_point(data = current, aes(y = share_observed), shape = 23, fill = "#FFD044", size = 3.5) +
+  scale_fill_manual(values = plot_colours, guide = "none") + month_axis +
+  scale_y_continuous(labels = percent) +
+  labs(x = NULL, y = "Share of decisions in the year", caption = paste(bar_key, snapshot_note, sep = "\n"))
 ```
 
 How consistently do July and December stand out? Each row below shows a year of decisions, including months with none.
@@ -693,15 +376,15 @@ How consistently do July and December stand out? Each row below shows a year of 
 #| fig-alt: "July and December often have the highest counts. Election years have few December decisions. December 2026 has 48 decisions."
 #| echo: true
 #| code-fold: true
-tiles <- bnr_months |>
+tiles <- bill_months |>
   mutate(row = paste0(year, if_else(year %in% election_years, " *", "")),
          row = fct_rev(fct_inorder(row)))
 
-heatmap_counts <- ggplot(tiles, aes(month, row, fill = bnr)) +
+ggplot(tiles, aes(month, row, fill = decisions)) +
   geom_tile(colour = "white", linewidth = .45) +
   geom_tile(data = filter(tiles, year == 2026, month == 12),
             colour = "#FFD044", linewidth = 1.1, width = .95, height = .93) +
-  geom_text(aes(label = bnr, colour = bnr >= 40), size = 3.2) +
+  geom_text(aes(label = decisions, colour = decisions >= 40), size = 3.2) +
   scale_colour_manual(values = c("FALSE" = "#172A3C", "TRUE" = "white"), guide = "none") +
   scale_fill_gradientn(colours = c("#F4F7F9", "#A9CFD0", "#367774", "#164E52"),
                        name = "Decisions per month") +
@@ -711,11 +394,9 @@ heatmap_counts <- ggplot(tiles, aes(month, row, fill = bnr)) +
   labs(title = "When does the Nationalrat take its decisions?",
        subtitle = "Monthly BNR counts, including treaty approvals and repeat votes. Asterisks mark election years.",
        x = NULL, y = NULL) +
-  seasonality_theme() +
-  theme(panel.grid = element_blank())
-with_snapshot_note(heatmap_counts, c(snapshot_note,
-  "Analysis by Roland Schmidt  |  @zoowalk.bsky.social  |  https://werk.statt.codes"))
+  theme(panel.grid = element_blank()) + labs(caption = snapshot_note)
 ```
+
 
 # More sitting days or busier sitting days?
 
@@ -728,7 +409,20 @@ For each month I divide the number of BNR records by the number of distinct sitt
 #| fig-height: 5.3
 #| fig-cap: "The upper bars show the mean number of sitting days per month across 2004–2025. The lower bars divide total decisions by total sitting days in each month over those years."
 #| fig-alt: "Two aligned monthly bar charts compare how often the Nationalrat sits with how many decisions are adopted per sitting day. Gold diamonds show 2026, including 16 decisions per day in December."
-plot_sitting_intensity(profile, current) |> with_snapshot_note(snapshot_note, bar_key)
+intensity <- bind_rows(
+  transmute(profile, month, rush_period, days = mean_sitting_days, per_sitting_day, year = "Average"),
+  transmute(current, month, rush_period, days = sitting_days, per_sitting_day, year = "2026")
+) |>
+  pivot_longer(c(days, per_sitting_day), names_to = "measure") |>
+  mutate(measure = factor(measure, c("days", "per_sitting_day"),
+                           c("Sitting days per month", "Decisions per sitting day")))
+
+ggplot(filter(intensity, year == "Average"), aes(month, value)) +
+  geom_col(aes(fill = rush_period), width = .73) +
+  geom_point(data = filter(intensity, year == "2026"), shape = 23, fill = "#FFD044", size = 3.5, na.rm = TRUE) +
+  facet_wrap(vars(measure), ncol = 1, scales = "free_y", dir = "v") +
+  scale_fill_manual(values = plot_colours, guide = "none") + month_axis +
+  labs(x = NULL, y = NULL, caption = paste(bar_key, snapshot_note, sep = "\n"))
 ```
 
 ## How long do sittings and speeches last?
@@ -736,13 +430,40 @@ plot_sitting_intensity(profile, current) |> with_snapshot_note(snapshot_note, ba
 The opening and closing times and the speech register come from Parliament’s sitting records. I split overnight sittings at midnight Vienna time and leave out days with incomplete clocks. For speech counts, I keep each numbered sitting intact. A register with no completed contributions counts as zero. A missing register contributes no observation.
 
 ```{r}
+#| label: sitting-registers
+#| echo: true
+#| code-fold: true
+#| code-summary: Show the sitting and speech queries
+sessions <- meetings |>
+  filter(meeting_type %in% c("S", "SO"), between(date, ymd("2004-01-01"), as_of))
+
+if (params$refresh) {
+  urls <- sessions$meeting_url
+  bounds <- map(urls, get_plenary_meeting_details) |> list_rbind()
+  speeches <- map(urls, get_plenary_meeting_details, details_on = "speakers") |>
+    list_rbind() |>
+    select(meeting_url, debate_id, speech_nr, status = speech_state, duration)
+
+  # An empty speaker list can mean zero speeches or a missing register.
+  empty <- setdiff(urls, speeches$meeting_url)
+  missing <- keep(empty, function(url) {
+    record <- jsonlite::fromJSON(paste0(url, "?json=TRUE"))
+    !any(map_lgl(record$content$past_debates, ~ is.data.frame(.x) && nrow(.x) > 0))
+  })
+  bounds <- bounds |>
+    transmute(meeting_url, state, has_debate_log = !meeting_url %in% missing,
+              start = format(start_time, "%FT%T"), end = format(end_time, "%FT%T"))
+  saveRDS(list(bounds = bounds, speeches = speeches), "data/raw/sitting-details.rds")
+}
+sitting_details <- readRDS("data/raw/sitting-details.rds")
+```
+
+```{r}
 #| label: simple-sitting-months
 #| echo: true
 #| code-fold: true
 #| code-summary: Show the monthly sitting and speech calculations
-# The saved meeting list and registers are loaded in the setup chunk.
-sessions <- snapshot$meetings |>
-  filter(meeting_type %in% c("S", "SO"), date <= snapshot$as_of) |>
+sessions <- sessions |>
   inner_join(sitting_details$bounds, by = "meeting_url") |>
   filter(state == "fertig") |>
   mutate(year = year(date), month = month(date))
@@ -752,7 +473,7 @@ talks <- sitting_details$speeches |>
   filter(status == "fertig") |>
   distinct(meeting_url, debate_id, speech_nr, .keep_all = TRUE) |>
   inner_join(logs, by = "meeting_url") |>
-  mutate(minutes = speech_seconds(duration) / 60)
+  mutate(minutes = as.numeric(ms(duration)) / 60)
 
 frequency <- logs |>
   left_join(count(talks, meeting_url), by = "meeting_url") |>
@@ -797,8 +518,14 @@ december_2026 <- filter(simple_sittings, year == 2026, month == 12)
 #| fig-height: 6.7
 #| fig-cap: "Sitting duration, speech length and speech frequency by month. Each circle represents one year from 2004 to 2025. Red circles mark Nationalrat election years. Gold diamonds show each month of 2026 with a sitting. The Nationalrat did not sit in August 2026."
 #| fig-alt: "Three panels show monthly boxplots of year-level sitting hours, speech duration and speech counts. Red circles mark election years. Gold diamonds for eleven months show the 2026 values against the 2004–2025 distributions."
-plot_sitting_speeches(simple_sittings) |>
-  with_snapshot_note(snapshot_note, "Boxes and circles cover 2004–2025.")
+simple_sittings |>
+  pivot_longer(starts_with(c("median_", "mean_")), names_to = "measure") |>
+  left_join(select(bill_months, year, month, rush_period, election_year), by = c("year", "month")) |>
+  mutate(measure = factor(measure, c("median_hours", "median_speech_minutes", "mean_contributions"),
+    c("Median hours per sitting day", "Median minutes per spoken contribution",
+      "Mean spoken contributions per numbered sitting"))) |>
+  monthly_boxes() +
+  facet_wrap(vars(measure), ncol = 1, scales = "free_y")
 ```
 
 Across the three regular sittings on 9–11 December 2026, the median sitting day lasted **`r rate(december_2026$median_hours)` hours**. The median contribution lasted **`r rate(december_2026$median_speech_minutes)` minutes**, and each sitting averaged **`r rate(december_2026$mean_contributions)` contributions**.
@@ -814,14 +541,22 @@ A term can start or end just before a busy month. The first and last terms also 
 #| fig-height: 4
 #| fig-cap: "June–July and November–December shares by Nationalrat legislative period."
 #| fig-alt: "The relative weight of summer and year-end decisions varies by legislative period."
-terms <- snapshot$items |>
-  filter(between(date, ymd("2004-01-01"), snapshot$as_of)) |>
+terms <- bnr |>
+  filter(between(date, ymd("2004-01-01"), as_of)) |>
   distinct(item_url, .keep_all = TRUE) |>
   summarise(june_july = mean(month(date) %in% 6:7),
             nov_dec = mean(month(date) %in% 11:12), .by = legis_period) |>
   mutate(legis_period = as.integer(as.roman(legis_period)), ongoing = legis_period == 28L) |>
   arrange(legis_period)
-plot_periods(terms) |> with_snapshot_note(snapshot_note)
+terms |>
+  mutate(period = as.character(as.roman(legis_period))) |>
+  pivot_longer(c(june_july, nov_dec), names_to = "window", values_to = "share") |>
+  ggplot(aes(share, fct_inorder(period), colour = window)) +
+  geom_point(size = 3.4) +
+  scale_x_continuous(labels = percent, limits = c(0, NA)) +
+  scale_colour_manual(NULL, values = unname(plot_colours[1:2]), labels = names(plot_colours)[1:2]) +
+  labs(x = "Share of decisions in the legislative period", y = NULL,
+       caption = paste("XXII starts here in 2004. XXVIII runs through December 2026.", snapshot_note, sep = "\n"))
 ```
 
 # What the calendar can tell us
@@ -843,7 +578,7 @@ flowchart TD
   I --> A(["Monthly shares, heatmap<br/>and term comparison"])
   M["<b>get_plenary_meetings()</b><br/>Distinct sitting days"] --> J(["Decisions per sitting day"])
   I --> J
-  M --> T["Sitting records<br/>Opening and closing times, speech register"]
+  M --> T["<b>get_plenary_meeting_details()</b><br/>Opening and closing times, speech register"]
   T --> S(["Sitting hours, speech length<br/>and contributions per sitting"])
 ```
 

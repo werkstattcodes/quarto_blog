@@ -14,7 +14,7 @@ To export the monthly counts, sitting and speech summaries and legislative perio
 quarto render posts/2026-12-12-legal-seasonality/index.qmd -P export_tables:true
 ```
 
-To replace the snapshots from Parliament, add `-P refresh:true`. This requires ParlAT and httr2. Interrupted sitting downloads resume from `data/raw/sitting-cache/`. Use an empty cache to refresh previously downloaded records. This draft fixes the cutoff at 12 December 2026 and covers terms XXII–XXVIII.
+To replace the snapshots from Parliament, add `-P refresh:true`. This requires ParlAT and jsonlite. The three list queries each cover all seven terms. Fetching opening times and speech registers takes two further requests per regular or special sitting. Empty speaker lists get an additional register check. A full refresh can take a while and restarts from the beginning if interrupted. This draft fixes the cutoff at 12 December 2026 and covers terms XXII–XXVIII.
 
 ## Reading the counts
 
