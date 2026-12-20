@@ -215,6 +215,70 @@ plot_monthly_cycle(profile, current) |> with_snapshot_note(snapshot_note, bar_ke
 July and December each accounted for about a fifth of the decisions in a typical year (`r pct(summer$mean_share)` and `r pct(base$december)`, respectively). November was quieter, at `r pct(profile$mean_share[profile$month == 11])`. December ranked among the three busiest months in `r december_top_three` of `r base$years` complete years, counting ties. Only `r sum(profile_decembers$share_annual > december$share_observed)` of those Decembers accounted for a larger share of the year’s decisions than December 2026 has so far.
 
 ```{r}
+#| label: simple-bnr-counts
+#| echo: true
+#| code-fold: true
+#| code-summary: Show the monthly BNR query
+library(tidyverse)
+library(lubridate)
+
+bnr_items <- if (exists("snapshot")) {
+  snapshot$items
+} else {
+  map(22:28, \(gp) ParlAT::get_items(
+    institution = "NR", legis_period = gp,
+    item = "BNR", type_doc = "BNR", echo = FALSE
+  )) |>
+    list_rbind() |>
+    filter(type_doc == "BNR")
+}
+
+bnr_months <- bnr_items |>
+  filter(between(date, ymd("2004-01-01"), ymd("2026-12-12"))) |>
+  distinct(item_url, .keep_all = TRUE) |>
+  count(year = year(date), month = month(date), name = "bnr") |>
+  complete(year = 2004:2026, month = 1:12, fill = list(bnr = 0L))
+
+bnr_summary <- bnr_months |>
+  filter(year < 2026) |>
+  summarise(average = mean(bnr), median = median(bnr), .by = month)
+```
+
+How often do the same months stand out in the raw counts? The first heatmap uses the date listed by ParlAT for each BNR record. The second shows each month’s share of the year, using the checked decision dates. The date check moves one record from February to January 2004.
+
+```{r}
+#| label: fig-bnr-tiles
+#| fig-width: 8.6
+#| fig-height: 8.6
+#| fig-cap: "Nationalrat decisions per month by BNR list date. Each tile shows the count, including months with zero decisions."
+#| fig-alt: "July and December often have the highest counts. Election years have few December decisions. December 2026 has 48 decisions."
+#| echo: true
+#| code-fold: true
+tiles <- bnr_months |>
+  mutate(row = paste0(year, if_else(year %in% election_years, " *", "")),
+         row = fct_rev(fct_inorder(row)))
+
+heatmap_counts <- ggplot(tiles, aes(month, row, fill = bnr)) +
+  geom_tile(colour = "white", linewidth = .45) +
+  geom_tile(data = filter(tiles, year == 2026, month == 12),
+            colour = "#FFD044", linewidth = 1.1, width = .95, height = .93) +
+  geom_text(aes(label = bnr, colour = bnr >= 40), size = 3.2) +
+  scale_colour_manual(values = c("FALSE" = "#172A3C", "TRUE" = "white"), guide = "none") +
+  scale_fill_gradientn(colours = c("#F4F7F9", "#A9CFD0", "#367774", "#164E52"),
+                       name = "Decisions per month") +
+  guides(fill = guide_colourbar(theme = theme(legend.key.width = grid::unit(6, "cm")))) +
+  scale_x_continuous(breaks = 1:12, labels = month.abb, expand = expansion(add = .5)) +
+  scale_y_discrete(expand = expansion(add = .5)) +
+  labs(title = "When does the Nationalrat take its decisions?",
+       subtitle = "Monthly BNR counts, including treaty approvals and repeat votes. Asterisks mark election years.",
+       x = NULL, y = NULL) +
+  seasonality_theme() +
+  theme(panel.grid = element_blank())
+with_snapshot_note(heatmap_counts, c(snapshot_note,
+  "Analysis by Roland Schmidt  |  @zoowalk.bsky.social  |  https://werk.statt.codes"))
+```
+
+```{r}
 #| label: fig-heatmap
 #| fig-height: 6.7
 #| fig-cap: "Monthly shares within individual years. Darker cells indicate more of that year’s decisions."
@@ -484,35 +548,7 @@ lubridate::year(snapshot$period_dates$date_start)
 <details>
 <summary>Compare the short BNR query with the narrower count of federal laws</summary>
 
-For a quick look at the calendar, we can skip the individual dossiers. I combine the seven legislative periods, keep one row per `BNR` URL and count by the date in the list. A month without a decision still contributes a zero. The post reuses the saved list from the same query. Run this chunk in a fresh R session to fetch it directly.
-
-```{r}
-#| label: simple-bnr-counts
-#| echo: true
-library(tidyverse)
-library(lubridate)
-
-bnr_items <- if (exists("snapshot")) {
-  snapshot$items
-} else {
-  map(22:28, \(gp) ParlAT::get_items(
-    institution = "NR", legis_period = gp,
-    item = "BNR", type_doc = "BNR", echo = FALSE
-  )) |>
-    list_rbind() |>
-    filter(type_doc == "BNR")
-}
-
-bnr_months <- bnr_items |>
-  filter(between(date, ymd("2004-01-01"), ymd("2026-12-12"))) |>
-  distinct(item_url, .keep_all = TRUE) |>
-  count(year = year(date), month = month(date), name = "bnr") |>
-  complete(year = 2004:2026, month = 1:12, fill = list(bnr = 0L))
-
-bnr_summary <- bnr_months |>
-  filter(year < 2026) |>
-  summarise(average = mean(bnr), median = median(bnr), .by = month)
-```
+The [monthly BNR query](#fig-bnr-tiles) counts unique records by their list date, including months with zero records.
 
 Here I put the two counts side by side for the same years and months. The horizontal lines in the boxes show medians, as in the main chart. The dots show the means calculated by ggplot2. I keep 2026 out of both historical summaries.
 
