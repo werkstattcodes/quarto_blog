@@ -1,6 +1,6 @@
 # Legal Seasonality
 
-All code is in `index.qmd`. From the blog root, preview the draft with the three bundled data snapshots.
+All code is in `index.qmd`. From the blog root, preview the draft with the four bundled data snapshots.
 
 ```sh
 quarto preview posts/2026-12-12-legal-seasonality/index.qmd
@@ -14,11 +14,11 @@ To export the monthly counts, sitting and speech summaries and legislative perio
 quarto render posts/2026-12-12-legal-seasonality/index.qmd -P export_tables:true
 ```
 
-To replace the snapshots from Parliament, add `-P refresh:true`. This requires ParlAT and jsonlite. The three list queries each cover all seven terms. Fetching opening times and speech registers takes two further requests per regular or special sitting. Empty speaker lists get an additional register check. A full refresh can take a while and restarts from the beginning if interrupted. This draft fixes the cutoff at 12 December 2026 and covers terms XXII–XXVIII.
+To replace the snapshots from Parliament, add `-P refresh:true`. This requires ParlAT, httr2 and jsonlite. The list queries span seven terms. For each BNR, the refresh reads the decision and linked dossier from the official API. It saves the third-reading entry, date, linked document type and backlink check in `third-readings.rds`. Fetching opening times and speech registers takes two further requests per regular or special sitting. Empty speaker lists get an additional register check. A full refresh can take a while and restarts from the beginning if interrupted. This draft fixes the cutoff at 12 December 2026 and covers terms XXII–XXVIII.
 
 ## Reading the counts
 
-- Count one dossier URL per Nationalrat decision (BNR), including treaties and repeat votes. The listed date can differ from the vote date. Divide monthly counts by distinct sitting days to estimate workload.
+- Count one bill per linked dossier with an explicit successful third reading. Use the vote date and include all origins. Treaty approvals and repeat decisions without a new third reading are excluded. The code checks the totals against Parliament’s 2024, 2025 and XXVII figures. See [Parliament’s methodology](https://www.parlament.gv.at/recherchieren/open-data/showcases/Welche-Gesetzesinitiativen-sind-erfolgreich).
 - Count government bills (RV) classified as federal legislation by receipt date regardless of outcome. The two series do not track the same cohort.
 - Include zero months and compare 2026 separately with 2004–2025. Term starts identify election years in this sample.
 - Use numbered regular and special sittings for speech registers. Split overnight intervals at Vienna midnight for sitting hours. Exclude days with incomplete clocks and keep valid registers with zero completed contributions.
