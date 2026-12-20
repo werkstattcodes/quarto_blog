@@ -329,12 +329,79 @@ plot_sitting_intensity(profile, current) |> with_snapshot_note(snapshot_note, ba
 
 Sitting days ran longer in July, and numbered sittings averaged more contributions. A typical July sitting day lasted `r rate(july_clock$median_hours)` hours, compared with `r rate(other_clock$median_hours)` in months other than July and December. December’s typical sitting day lasted `r rate(december_clock$median_hours)` hours. Both peaks still stand out once I divide the decisions by elapsed sitting time.
 
+The opening and closing times and the speech register come from Parliament’s sitting records. I split overnight sittings at midnight Vienna time and leave out days with incomplete clocks. For speech counts, I keep each numbered sitting intact. A register with no completed contributions counts as zero. A missing register contributes no observation.
+
+```{r}
+#| label: simple-sitting-months
+#| echo: true
+#| code-fold: true
+#| code-summary: Show the monthly sitting and speech calculations
+# The saved meeting list and registers are loaded in the setup chunk.
+sessions <- snapshot$meetings |>
+  filter(meeting_type %in% c("S", "SO"), date <= snapshot$as_of) |>
+  inner_join(sitting_details$bounds, by = "meeting_url") |>
+  filter(state == "fertig") |>
+  mutate(year = year(date), month = month(date))
+
+logs <- sessions |> filter(has_debate_log) |> select(meeting_url, year, month)
+talks <- sitting_details$speeches |>
+  filter(status == "fertig") |>
+  distinct(meeting_url, debate_id, speech_nr, .keep_all = TRUE) |>
+  inner_join(logs, by = "meeting_url") |>
+  mutate(minutes = speech_seconds(duration) / 60)
+
+frequency <- logs |>
+  left_join(count(talks, meeting_url), by = "meeting_url") |>
+  summarise(mean_contributions = mean(coalesce(n, 0L)), .by = c(year, month))
+
+lengths_by_month <- talks |>
+  filter(minutes > 0) |>
+  summarise(median_speech_minutes = median(minutes), .by = c(year, month))
+
+tz <- "Europe/Vienna"
+clocks <- sessions |>
+  mutate(across(c(start, end), ~ ymd_hms(.x, tz = tz)),
+         dates = map2(date, meeting_title, sitting_dates),
+         valid = end > start & end <= start + dhours(24) &
+           as_date(start) == date & map_vec(dates, max) <= as_date(end - 1),
+         dates = map2(dates, if_else(valid, as_date(end - 1), date), union)) |>
+  select(start, end, valid, dates) |>
+  unnest_longer(dates, values_to = "day")
+
+hours_by_month <- clocks |>
+  mutate(midnight = ymd(day, tz = tz),
+         from = pmax(start, midnight), to = pmin(end, midnight + days(1))) |>
+  filter(all(valid), .by = day) |>
+  arrange(day, from) |>
+  # Count any overlapping minutes only once.
+  mutate(from = pmax(as.numeric(from), lag(cummax(as.numeric(to)), default = -Inf)),
+         .by = day) |>
+  summarise(hours = sum(pmax(0, as.numeric(to) - from)) / 3600,
+            .by = day) |>
+  filter(hours > 0) |>
+  mutate(year = year(day), month = month(day)) |>
+  summarise(median_hours = median(hours), .by = c(year, month))
+
+simple_sittings <- list(hours_by_month, frequency, lengths_by_month) |>
+  reduce(full_join, by = c("year", "month")) |>
+  arrange(month, year)
+```
+
+```{r}
+#| label: check-sitting-months
+#| include: false
+stopifnot(isTRUE(all.equal(
+  simple_sittings, select(sitting_plot_data, all_of(names(simple_sittings))),
+  check.attributes = FALSE
+)))
+```
+
 ```{r}
 #| label: fig-sitting-speeches
 #| fig-height: 6.7
 #| fig-cap: "Sitting duration, speech length and speech frequency by month. Each circle represents one year from 2004 to 2025. Red circles mark Nationalrat election years. Gold diamonds show each month of 2026 with a sitting. The Nationalrat did not sit in August 2026."
 #| fig-alt: "Three panels show monthly boxplots of year-level sitting hours, speech duration and speech counts. Red circles mark election years. Gold diamonds for eleven months show the 2026 values against the 2004–2025 distributions. The table gives values and sample sizes."
-plot_sitting_speeches(sitting_plot_data) |>
+plot_sitting_speeches(simple_sittings) |>
   with_snapshot_note(snapshot_note, "Boxes and circles cover 2004–2025.")
 ```
 
