@@ -29,6 +29,171 @@ suppressPackageStartupMessages(library(tidyverse))
 ```
 
 ```{r}
+#| label: retrieve-data
+#| include: false
+if (params$refresh) local({
+  suppressPackageStartupMessages({
+    library(ParlAT)
+    library(tidyverse)
+  })
+  as_of <- ymd("2026-12-12")
+  raw_dir <- "data/raw"
+  dir.create(raw_dir, recursive = TRUE, showWarnings = FALSE)
+  periods <- 22:28
+  items <- map(periods, function(period) {
+    message("Decisions, GP ", period)
+    get_items(institution = "NR", legis_period = period, item = "BNR",
+              type_doc = "BNR", echo = FALSE) |>
+      as_tibble() |>
+      filter(type_doc == "BNR") |>
+      distinct()
+  }) |> list_rbind()
+  meetings <- map(periods, function(period) {
+    message("Sittings, GP ", period)
+    get_plenary_meetings(institution = "NR", legis_period = period,
+                        meeting_and_activities = "meetings") |>
+      filter(is.na(date) | date <= as_of)
+  }) |> list_rbind()
+  period_dates <- as_tibble(get_legis_periods(legis_period = periods)) |>
+    select(legis_period, date_start, date_end)
+  stopifnot(!anyDuplicated(items$item_url), !anyNA(items$item_url),
+            all(periods %in% as.integer(as.roman(items$legis_period))),
+            all(periods %in% as.integer(meetings$legis_period)))
+  snapshot <- list(
+    as_of = as_of,
+    retrieved_at = Sys.time(),
+    parlat_version = as.character(packageVersion("ParlAT")),
+    parlat_sha = packageDescription("ParlAT")$RemoteSha,
+    items = select(items, legis_period, date, item_url),
+    meetings = select(meetings, legis_period, date, meeting_number, meeting_title,
+                      meeting_type, session_type, meeting_url),
+    period_dates = period_dates
+  )
+  temporary <- tempfile(tmpdir = raw_dir)
+  saveRDS(snapshot, temporary, compress = "xz")
+  stopifnot(file.rename(temporary, file.path(raw_dir, "parliament.rds")))
+})
+```
+
+```{r}
+#| label: retrieve-government-bills
+#| include: false
+if (params$refresh) local({
+  suppressPackageStartupMessages({
+    library(ParlAT)
+    library(tidyverse)
+  })
+  snapshot <- readRDS("data/raw/parliament.rds")
+  periods <- as.integer(snapshot$period_dates$legis_period)
+  bills <- map(periods, function(period) {
+    get_items(institution = "NR", legis_period = period, item = "RV", echo = FALSE) |>
+      as_tibble() |>
+      filter(type_doc == "RV", type_doc_long == "Regierungsvorlage: Bundes(verfassungs)gesetz") |>
+      distinct(item_url, date, legis_period)
+  }) |> list_rbind()
+  stopifnot(!anyNA(bills$date), !anyNA(bills$item_url), !anyDuplicated(bills$item_url),
+            all(as.character(as.roman(periods)) %in% bills$legis_period))
+  bills <- filter(bills, date <= snapshot$as_of)
+  attr(bills, "snapshot_retrieved_at") <- snapshot$retrieved_at
+  attr(bills, "retrieved_at") <- Sys.time()
+  temporary <- tempfile(tmpdir = "data/raw")
+  saveRDS(bills, temporary, compress = "xz")
+  stopifnot(file.rename(temporary, "data/raw/government-bills.rds"))
+})
+```
+
+```{r}
+#| label: retrieve-sittings
+#| include: false
+if (params$refresh) local({
+  suppressPackageStartupMessages({
+    library(tidyverse)
+    library(httr2)
+  })
+  snapshot <- readRDS("data/raw/parliament.rds")
+  requests_needed <- snapshot$meetings |>
+    filter(!is.na(date), date >= as.Date("2004-01-01"), !is.na(meeting_number)) |>
+    distinct(meeting_url) |>
+    pull(meeting_url)
+  keys <- str_replace(str_extract(requests_needed, "[IVXLCDM]+/NRSITZ/[0-9]+$"), "/NRSITZ/", "-")
+  stopifnot(!anyNA(keys), !anyDuplicated(keys))
+  cache <- "data/raw/sitting-cache"
+  dir.create(cache, recursive = TRUE, showWarnings = FALSE)
+  paths <- set_names(file.path(cache, paste0(keys, ".rds")), requests_needed)
+
+  parse_sitting <- function(response, url) {
+    # This is the official detail JSON returned for the URL used by
+    # ParlAT::get_plenary_meeting_details(), fetched once per sitting.
+    x <- resp_body_json(response, simplifyVector = TRUE)$content
+    stopifnot(identical(first(x$ityp), "NRSITZ"))
+    info <- as_tibble(x$info)
+    if (all(c("starttime", "endtime", "state") %in% names(info))) {
+      info <- info |>
+        filter(!is.na(state)) |>
+        select(starttime, endtime, state) |>
+        distinct()
+    }
+    bounds <- tibble(meeting_url = url, start = first(info$starttime %||% character()),
+                     end = first(info$endtime %||% character()), state = first(info$state %||% character()))
+    stopifnot(nrow(info) <= 1L)
+
+    debates <- x$past_debates
+    # The endpoint wraps the debate table in a list in the observed series.
+    if (!is.data.frame(debates)) {
+      debates <- first(keep(debates %||% list(), is.data.frame))
+    }
+    speeches <- tibble(debate_id = integer(), speech_nr = integer(),
+                       status = character(), speech_type = character(), duration = character())
+    if (is.data.frame(debates) && nrow(debates)) {
+      speeches <- map2(debates$speeches, debates$id, function(rows, id) {
+        if (!is.matrix(rows) || !nrow(rows)) return(NULL)
+        stopifnot(ncol(rows) >= 8L)
+        tibble(debate_id = as.integer(id), speech_nr = as.integer(rows[, 1]),
+               status = rows[, 2], speech_type = rows[, 6], duration = rows[, 8])
+      }) |> list_rbind(ptype = speeches)
+    }
+    bounds$has_debate_log <- is.data.frame(debates) && nrow(debates) > 0
+    list(bounds = bounds, speeches = mutate(speeches, meeting_url = url))
+  }
+
+  pending <- paths[!file.exists(paths)]
+  batches <- split(pending, ceiling(seq_along(pending) / 50L))
+  iwalk(batches, function(batch_paths, batch) {
+    message("Sitting details, batch ", batch, "/", length(batches))
+    urls <- names(batch_paths)
+    requests <- map(urls, ~ request(.x) |>
+                      req_url_query(json = "TRUE") |>
+                      req_user_agent("Legal Seasonality (werk.statt.codes)") |>
+                      req_timeout(45) |>
+                      req_retry(max_tries = 3))
+    responses <- req_perform_parallel(requests, on_error = "continue",
+                                      max_active = 6, progress = FALSE)
+    walk(which(map_lgl(responses, ~ inherits(.x, "httr2_response"))), function(i) {
+      record <- parse_sitting(responses[[i]], urls[i])
+      temporary <- tempfile(tmpdir = cache)
+      saveRDS(record, temporary)
+      stopifnot(file.rename(temporary, batch_paths[i]))
+    })
+  })
+  missing <- paths[!file.exists(paths)]
+  if (length(missing)) {
+    stop(length(missing), " sitting records missing. Retry to resume. First: ",
+         names(missing)[1], call. = FALSE)
+  }
+  records <- map(unname(paths), readRDS)
+  activity <- list(
+    snapshot_retrieved_at = snapshot$retrieved_at,
+    retrieved_at = Sys.time(),
+    bounds = map(records, "bounds") |> list_rbind(),
+    speeches = map(records, "speeches") |> list_rbind()
+  )
+  temporary <- tempfile(tmpdir = "data/raw")
+  saveRDS(activity, temporary, compress = "xz")
+  stopifnot(file.rename(temporary, "data/raw/sitting-details.rds"))
+})
+```
+
+```{r}
 #| label: clean-data
 #| include: false
 german_months <- c(
@@ -37,28 +202,6 @@ german_months <- c(
 )
 month_pattern <- str_c(c(german_months, "Januar"), collapse = "|")
 german_month <- function(x) match(str_replace(x, "Januar", "Jänner"), german_months)
-
-calendar_fields <- function(data, date_column) {
-  mutate(data,
-         year = year({{ date_column }}), month = month({{ date_column }}),
-         month_label = month.abb[month], quarter = quarter({{ date_column }}),
-         iso_year = isoyear({{ date_column }}), week = isoweek({{ date_column }}),
-         week_start = floor_date({{ date_column }}, "week", week_start = 1),
-         rush_period = case_when(
-           month %in% 6:7 ~ "June–July",
-           month %in% 11:12 ~ "November–December",
-           TRUE ~ "Other months"
-         ))
-}
-
-# Dates named in the decision heading can differ from the dossier's intake date.
-heading_date <- function(description) {
-  pattern <- str_c("(?i)Nationalrat(?:es|s)\\s*vom\\s+(\\d{1,2})\\.\\s*(",
-                   month_pattern, ")\\s+(\\d{4})")
-  parts <- str_match(description, pattern)
-  month_name <- str_to_title(parts[, 3], locale = "de")
-  make_date(as.integer(parts[, 4]), german_month(month_name), as.integer(parts[, 2]))
-}
 
 sitting_dates <- function(date, title) {
   heading <- str_extract(title, "(?<=\\bvom ).*$")
@@ -73,323 +216,10 @@ sitting_dates <- function(date, title) {
   sort(unique(c(date, do.call(c, days))))
 }
 
-has_label <- function(labels, target) map_lgl(labels, ~ any(.x %in% target))
-
-is_federal_text <- function(text) {
-  plain <- text |> str_replace_all("<[^>]+>|&nbsp;", " ") |> str_squish()
-  law <- "Bundes(?:-?verfassungs)?gesetz(?:es)?\\b"
-  context <- paste0(
-    "(?:^(?:ein\\s+)?|\\b(?:betreffend|über|Titeländerung:|Entwurf)\\s+",
-    "(?:(?:ein(?:e[snmr]?)?|das|die|dem|den)\\s+)?|\\):\\s*)", law
-  )
-  str_detect(plain, regex(context, ignore_case = TRUE))
-}
-
-build_tables <- function(snapshot, evidence = NULL) {
-  meetings <- snapshot$meetings |>
-    filter(!is.na(meeting_number), !is.na(date), date <= snapshot$as_of) |>
-    transmute(legis_period = as.integer(legis_period),
-              meeting_number = as.integer(meeting_number),
-              date, meeting_title, meeting_type, session_type, meeting_url) |>
-    distinct() |>
-    calendar_fields(date)
-  stopifnot(!anyDuplicated(select(meetings, legis_period, meeting_number)))
-
-  meeting_dates <- meetings |>
-    transmute(legis_period, meeting_number, meeting_url, meeting_type,
-              date = map2(date, meeting_title, sitting_dates)) |>
-    unnest_longer(date) |>
-    filter(date <= snapshot$as_of)
-  sitting_days <- meeting_dates |>
-    summarise(n_meetings = n(), meeting_numbers = str_c(sort(meeting_number), collapse = ", "),
-              meeting_number = if (n() == 1L) first(meeting_number) else NA_integer_,
-              has_regular = any(meeting_type == "S"),
-              .by = c(legis_period, date)) |>
-    calendar_fields(date)
-
-  vote_evidence <- tibble(
-    item_id = character(), vote_date = as.Date(character()),
-    vote_meeting = integer(), linked_federal_text = logical(), linked_origin = character()
-  )
-  if (!is.null(evidence)) {
-    vote_evidence <- evidence |>
-      summarise(
-        vote_date = if (n_distinct(vote_date, na.rm = TRUE) == 1L) {
-          first(vote_date, na_rm = TRUE)
-        } else as.Date(NA),
-        vote_meeting = if (!is.na(vote_date) && n_distinct(vote_meeting, na.rm = TRUE) == 1L) {
-          first(vote_meeting, na_rm = TRUE)
-        } else NA_integer_,
-        linked_federal_text = any(is_federal_text(linked_description), na.rm = TRUE),
-        linked_origin = {
-          codes <- intersect(linked_doc_type, c("RV", "A", "BUA", "GABR"))
-          if (length(codes) == 1L) codes else NA_character_
-        },
-        .by = item_id
-      )
-  }
-  known_sitting <- sitting_days |> transmute(legis_period, date, is_sitting = TRUE)
-
-  decisions <- snapshot$items |>
-    transmute(item_id = str_remove(item_url, ".*/gegenstand/"), item_url,
-              legis_period = as.integer(as.roman(legis_period)),
-              title = subject, date_list = date, topics, keywords) |>
-    left_join(snapshot$details, by = "item_url", relationship = "one-to-one") |>
-    left_join(vote_evidence, by = "item_id", relationship = "one-to-one") |>
-    mutate(
-      item_description = str_squish(item_description),
-      date_heading = heading_date(item_description),
-      date_stage = map_vec(stages, function(stages) {
-        if (!all(c("stage_name", "stage_date") %in% names(stages))) return(as.Date(NA))
-        dates <- stages$stage_date[str_detect(stages$stage_name, "Beschluss im Nationalrat")]
-        dmy(first(dates), quiet = TRUE)
-      })
-    ) |>
-    left_join(rename(known_sitting, heading_matches = is_sitting),
-              by = c("legis_period", "date_heading" = "date"), relationship = "many-to-one") |>
-    left_join(rename(known_sitting, stage_matches = is_sitting),
-              by = c("legis_period", "date_stage" = "date"), relationship = "many-to-one") |>
-    mutate(
-      use_heading = !is.na(date_heading) &
-        (coalesce(heading_matches, FALSE) | !coalesce(stage_matches, FALSE)),
-      date_adopted = coalesce(vote_date, if_else(use_heading, date_heading, date_stage), date_list),
-      date_source = case_when(
-        !is.na(vote_date) ~ "Linked third-reading vote",
-        use_heading ~ "Decision heading",
-        !is.na(date_stage) ~ "Nationalrat stage",
-        TRUE ~ "Dossier list"
-      ),
-      decision_kind = case_when(
-        str_detect(item_description, regex("^Beharrungsbeschlu", ignore_case = TRUE)) ~ "Override vote",
-        !is.na(vote_date) | is_federal_text(item_description) ~ "Federal legislation",
-        is.na(item_description) & coalesce(linked_federal_text, FALSE) ~ "Federal legislation",
-        TRUE ~ "Other or unclassified BNR"
-      ),
-      budget_core = map_lgl(keywords, ~ any(str_detect(.x, "^Bundeshaushalt"), na.rm = TRUE)) |
-        str_detect(coalesce(title, ""),
-                   regex("Bundesfinanz(?:gesetz|rahmen)|Budget(?:begleit|sanierungs|dienst|vollzug|überschreit)",
-                         ignore_case = TRUE)),
-      budget_broad = budget_core | has_label(topics, "Budget und Finanzen"),
-      topic = map_chr(topics, ~ str_c(.x[!is.na(.x) & nzchar(.x)], collapse = " | ")) |>
-        str_replace_all(c("Klima \\| Umwelt und Energie" = "Klima, Umwelt und Energie",
-                          "Innovation \\| Technologie und Forschung" = "Innovation, Technologie und Forschung")),
-      direct_origin = map_chr(references, function(ref) {
-        paths <- ref$url %||% character()
-        codes <- str_match(paths, "/(?:[IVXLCDM]+)/([A-Z-]+)/[0-9]+")[, 2]
-        codes <- intersect(codes, c("RV", "A", "BUA", "GABR"))
-        if (length(codes) == 1L) codes else NA_character_
-      }),
-      origin = recode_values(coalesce(linked_origin, direct_origin),
-                             from = c("RV", "A", "BUA", "GABR"),
-                             to = c("Government bill", "Parliamentary initiative",
-                                    "Committee initiative", "Federal Council initiative"),
-                             default = NA_character_)
-    ) |>
-    filter(is.na(date_adopted) | date_adopted <= snapshot$as_of) |>
-    left_join(select(sitting_days, legis_period, date, meeting_number, n_meetings),
-              by = c("legis_period", "date_adopted" = "date"), relationship = "many-to-one") |>
-    left_join(
-      transmute(meeting_dates, legis_period, date, vote_meeting = meeting_number, vote_link = TRUE),
-      by = c("legis_period", "date_adopted" = "date", "vote_meeting"), relationship = "many-to-one"
-    ) |>
-    mutate(meeting_number = if_else(coalesce(vote_link, FALSE), vote_meeting, meeting_number)) |>
-    calendar_fields(date_adopted)
-  stopifnot(!anyDuplicated(decisions$item_id), !anyNA(decisions$date_adopted),
-            !anyDuplicated(sitting_days$date))
-  legislation <- decisions |>
-    select(item_id, decision_kind, item_url, legis_period, title, date_adopted, meeting_number,
-           origin, topic, rush_period, year, month, month_label, quarter, iso_year, week,
-           week_start, budget_core, budget_broad, date_source, date_list, n_meetings)
-
-  day_activity <- sitting_days |>
-    full_join(count(legislation, legis_period, date = date_adopted,
-                    name = "n_legislative_decisions"),
-              by = c("legis_period", "date"), relationship = "one-to-one") |>
-    mutate(recorded_sitting = !is.na(n_meetings),
-           n_legislative_decisions = coalesce(n_legislative_decisions, 0L)) |>
-    calendar_fields(date)
-
-  meeting_activity <- meetings |>
-    left_join(
-      count(filter(legislation, !is.na(meeting_number)), legis_period, meeting_number,
-            name = "n_linked_decisions"),
-      by = c("legis_period", "meeting_number"), relationship = "one-to-one"
-    ) |>
-    left_join(
-      meeting_dates |>
-        semi_join(filter(legislation, n_meetings > 1, is.na(meeting_number)),
-                  by = c("legis_period", "date" = "date_adopted")) |>
-        distinct(legis_period, meeting_number) |>
-        mutate(ambiguous = TRUE),
-      by = c("legis_period", "meeting_number"), relationship = "one-to-one"
-    ) |>
-    mutate(n_linked_decisions = coalesce(n_linked_decisions, 0L),
-           n_legislative_decisions = if_else(coalesce(ambiguous, FALSE), NA_integer_,
-                                             n_linked_decisions))
-
-  list(legislation = legislation, decisions = decisions, meetings = meetings,
-       day_activity = day_activity, meeting_activity = meeting_activity)
-}
-```
-
-```{r}
-#| label: analyse
-#| include: false
-add_year_flags <- function(data, first_year, last_year) {
-  mutate(data,
-         full_year = between(year, first_year, last_year),
-         election_year = year %in% election_years,
-         covid_2020_2021 = year %in% 2020:2021)
-}
-
-summarise_calendar <- function(legislation, day_activity, calendar, key) {
-  counts <- legislation |>
-    summarise(decisions = n(), matched_decisions = sum(!is.na(n_meetings)),
-              .by = all_of(key))
-  days <- day_activity |>
-    filter(recorded_sitting) |>
-    summarise(sitting_days = n_distinct(date), .by = all_of(key))
-
-  calendar |>
-    left_join(counts, by = key, relationship = "one-to-one") |>
-    left_join(days, by = key, relationship = "one-to-one") |>
-    mutate(across(c(decisions, matched_decisions, sitting_days), ~ coalesce(.x, 0L)),
-           per_sitting_day = matched_decisions / na_if(sitting_days, 0L))
-}
-
-analyse_seasonality <- function(tables, snapshot) {
-  # The XXII GP comparison with Parliament's published counts identifies 2003
-  # as materially undercovered. Preserve its rows and expose it in sensitivity.
-  first_year <- 2004L
-  last_year <- year(snapshot$as_of + 1L) - 1L
-  start <- min(snapshot$period_dates$date_start)
-  end <- snapshot$as_of
-
-  legislation <- add_year_flags(tables$legislation, first_year, last_year)
-  days <- add_year_flags(tables$day_activity, first_year, last_year)
-  calendar <- tibble(date = seq(start, end, by = "day")) |>
-    calendar_fields(date) |>
-    add_year_flags(first_year, last_year)
-
-  monthly <- summarise_calendar(
-    legislation, days, distinct(calendar, year, month, month_label, quarter,
-                                rush_period, full_year, election_year, covid_2020_2021),
-    c("year", "month")
-  ) |>
-    mutate(share_observed = decisions / na_if(sum(decisions), 0L),
-           share_annual = if_else(full_year, share_observed, NA_real_), .by = year)
-  weekly <- summarise_calendar(
-    legislation, days, distinct(calendar, week_start, iso_year, week), "week_start"
-  ) |>
-    mutate(full_week = week_start >= start & week_start + 6L <= end)
-
-  monthly_profile <- monthly |>
-    filter(full_year) |>
-    summarise(mean_share = mean(share_annual), mean_decisions = mean(decisions),
-              decisions = sum(decisions), matched_decisions = sum(matched_decisions),
-              mean_sitting_days = mean(sitting_days), sitting_days = sum(sitting_days),
-              .by = c(month, month_label, rush_period)) |>
-    mutate(per_sitting_day = matched_decisions / na_if(sitting_days, 0L),
-           sitting_share = sitting_days / sum(sitting_days))
-
-  scenarios <- list(
-    "All decisions" = list(keep = rep(TRUE, nrow(legislation)), years = first_year:last_year),
-    "Exclude core budget" = list(keep = !legislation$budget_core, years = first_year:last_year),
-    "Exclude budget and finance topic" = list(keep = !legislation$budget_broad, years = first_year:last_year),
-    "Exclude election years" = list(keep = rep(TRUE, nrow(legislation)),
-                                    years = setdiff(first_year:last_year, election_years)),
-    "Exclude 2020–2021" = list(keep = rep(TRUE, nrow(legislation)),
-                              years = setdiff(first_year:last_year, 2020:2021)),
-    "Include undercovered 2003" = list(keep = rep(TRUE, nrow(legislation)),
-                                       years = 2003:last_year),
-    "Since 2007" = list(keep = rep(TRUE, nrow(legislation)),
-                        years = intersect(first_year:last_year, 2007:last_year))
-  )
-  sensitivity <- imap(scenarios, function(scenario, label) {
-    sample <- filter(legislation, scenario$keep, year %in% scenario$years)
-    sample_days <- filter(days, recorded_sitting, year %in% scenario$years)
-    sample_months <- summarise_calendar(
-      sample, sample_days, distinct(filter(monthly, year %in% scenario$years), year, month),
-      c("year", "month")
-    )
-    sample_months |>
-      summarise(
-        annual = sum(decisions),
-        summer = sum(decisions[month %in% 6:7]) / annual,
-        year_end = sum(decisions[month %in% 11:12]) / annual,
-        december_decisions = sum(decisions[month == 12]),
-        december = december_decisions / annual,
-        .by = year
-      ) |>
-      summarise(
-        sample = label, years = n(), decisions = sum(annual),
-        june_july = mean(summer), nov_dec = mean(year_end), december = mean(december),
-        december_pooled_share = sum(december_decisions) / sum(annual),
-        december_sitting_share = sum(sample_days$month == 12) / nrow(sample_days),
-        december_rate = sum(sample_months$matched_decisions[sample_months$month == 12]) /
-          sum(sample_months$sitting_days[sample_months$month == 12]),
-        other_month_rate = sum(sample_months$matched_decisions[sample_months$month != 12]) /
-          sum(sample_months$sitting_days[sample_months$month != 12])
-      )
-  }) |> list_rbind()
-
-  # Anchor the windows to the sitting calendar, independent of how many bills passed.
-  # Use weeks with a regular opening or continuation, then include every sitting
-  # day in those weeks within the corresponding two-month band.
-  recess_weeks <- days |>
-    filter(year >= first_year, recorded_sitting, has_regular, rush_period != "Other months") |>
-    distinct(year, rush_period, week_start) |>
-    slice_max(week_start, n = 2, by = c(year, rush_period))
-  recess_window <- days |>
-    filter(year >= first_year, recorded_sitting) |>
-    left_join(mutate(recess_weeks, in_window = TRUE),
-              by = c("year", "rush_period", "week_start"), relationship = "many-to-one") |>
-    mutate(window = if_else(coalesce(in_window, FALSE), rush_period, "Other sitting days")) |>
-    summarise(sitting_days = n(), decisions = sum(n_legislative_decisions),
-              .by = c(full_year, window)) |>
-    mutate(share_days = sitting_days / sum(sitting_days),
-           share_decisions = decisions / sum(decisions),
-           per_sitting_day = decisions / sitting_days, .by = full_year)
-
-  period_calendar <- snapshot$period_dates |>
-    mutate(legis_period = as.integer(legis_period),
-           observed_end = pmin(coalesce(date_end, end), end),
-           date = map2(date_start, observed_end, ~ seq(.x, .y, by = "day"))) |>
-    unnest_longer(date) |>
-    calendar_fields(date)
-  period_monthly <- summarise_calendar(
-    legislation, days, distinct(period_calendar, legis_period, month, month_label, rush_period),
-    c("legis_period", "month")
-  ) |>
-    mutate(share_period = decisions / sum(decisions), .by = legis_period)
-  period_profile <- period_monthly |>
-    summarise(
-      decisions = sum(decisions), sitting_days = sum(sitting_days),
-      per_sitting_day = sum(matched_decisions) / sitting_days,
-      june_july = sum(share_period[month %in% 6:7]),
-      nov_dec = sum(share_period[month %in% 11:12]),
-      .by = legis_period
-    ) |>
-    left_join(snapshot$period_dates |> mutate(legis_period = as.integer(legis_period)),
-              by = "legis_period", relationship = "one-to-one") |>
-    mutate(ongoing = is.na(date_end) | date_end > end)
-
-  busiest_days <- days |>
-    filter(year >= first_year, recorded_sitting) |>
-    arrange(desc(n_legislative_decisions), date) |>
-    slice_head(n = 10)
-
-  stopifnot(sum(monthly$decisions) == nrow(legislation),
-            sum(weekly$decisions) == nrow(legislation),
-            sum(period_monthly$decisions) == nrow(legislation),
-            sum(days$n_legislative_decisions) == nrow(legislation),
-            all(near(summarise(filter(monthly, full_year), total = sum(share_annual),
-                               .by = year)$total, 1)))
-  list(first_year = first_year, last_year = last_year, legislation = legislation,
-       day_activity = days, monthly = monthly, weekly = weekly,
-       monthly_profile = monthly_profile, sensitivity = sensitivity,
-       recess_window = recess_window, recess_weeks = recess_weeks, period_monthly = period_monthly,
-       period_profile = period_profile, busiest_days = busiest_days)
+speech_seconds <- function(duration) {
+  parts <- str_match(str_trim(duration), "^(?:(\\d+):)?(\\d+):([0-5]\\d)$")
+  coalesce(as.integer(parts[, 2]), 0L) * 3600L +
+    as.integer(parts[, 3]) * 60L + as.integer(parts[, 4])
 }
 ```
 
@@ -441,28 +271,8 @@ plot_monthly_cycle <- function(profile, current) {
     seasonality_theme()
 }
 
-plot_monthly_heatmap <- function(monthly) {
-  monthly <- monthly |>
-    filter(full_year | year == 2026) |>
-    mutate(year_label = str_c(year, case_when(
-      election_year ~ " *", covid_2020_2021 ~ " †", !full_year ~ " ‡", TRUE ~ ""
-    )), year_label = fct_rev(fct_inorder(year_label)))
-  ggplot(monthly, aes(month, year_label, fill = share_observed)) +
-    geom_tile(colour = "white", linewidth = .45) +
-    geom_tile(data = filter(monthly, year == 2026, month == 12),
-              colour = "#FFD044", linewidth = 1.1, width = .95, height = .93) +
-    month_axis +
-    scale_y_discrete(expand = expansion(add = .5)) +
-    scale_fill_gradientn(colours = c("#F4F7F9", "#A9CFD0", "#478985", "#164E52"),
-                         labels = percent, name = "Share of decisions in the year") +
-    guides(fill = guide_colourbar(theme = theme(legend.key.width = grid::unit(6, "cm")))) +
-    labs(x = NULL, y = NULL, caption = "* Election year     † Early COVID period     ‡ Year to date") +
-    seasonality_theme() +
-    theme(panel.grid.major.y = element_blank())
-}
-
 plot_sitting_intensity <- function(profile, current) {
-  baseline <- sum(profile$matched_decisions) / sum(profile$sitting_days)
+  baseline <- sum(profile$decisions) / sum(profile$sitting_days)
   data <- bind_rows(
     transmute(profile, month, rush_period, sitting_days = mean_sitting_days, per_sitting_day,
               highlight = FALSE),
@@ -640,645 +450,83 @@ plot_periods <- function(profile) {
     scale_colour_manual(values = plot_colours[1:2]) +
     scale_shape_manual(values = c(16, 17)) +
     labs(x = "Share of decisions in the legislative period", y = NULL,
-         colour = NULL, shape = NULL, caption = "* XXVIII includes December 2026.   † Incomplete coverage in 2003.") +
+         colour = NULL, shape = NULL, caption = "* XXVIII includes December 2026.   † XXII starts here in 2004.") +
     seasonality_theme() +
     theme(panel.grid.major.x = element_line(colour = "#E8EDF2"))
 }
 ```
 
 ```{r}
-#| label: sitting-analysis
-#| include: false
-vienna_tz <- "Europe/Vienna"
-
-speech_seconds <- function(duration) {
-  parts <- str_match(str_trim(duration), "^(?:(\\d+):)?(\\d+):([0-5]\\d)$")
-  coalesce(as.integer(parts[, 2]), 0L) * 3600L +
-    as.integer(parts[, 3]) * 60L + as.integer(parts[, 4])
-}
-
-compare_sitting_groups <- function(days_sample, speech_sample, timed_speeches) {
-  label_group <- function(month) {
-    case_when(month == 7 ~ "July", month == 12 ~ "December", TRUE ~ "Other months")
-  }
-  days_sample |>
-    mutate(group = label_group(month)) |>
-    summarise(
-      n_days = n(), median_hours = median(floor_hours),
-      decisions_per_hour = sum(n_legislative_decisions) / sum(floor_hours), .by = group
-    ) |>
-    left_join(
-      speech_sample |>
-        mutate(group = label_group(month)) |>
-        summarise(n_sittings = n(), mean_contributions = mean(n_contributions), .by = group),
-      by = "group", relationship = "one-to-one"
-    ) |>
-    left_join(
-      timed_speeches |>
-        mutate(group = label_group(month)) |>
-        summarise(median_speech_minutes = median(duration_seconds) / 60, .by = group),
-      by = "group", relationship = "one-to-one"
-    ) |>
-    arrange(match(group, c("July", "December", "Other months")))
-}
-
-summarise_sitting_calendar <- function(days, sittings, timed_speeches, keys) {
-  full_join(
-    summarise(days, n_days = n(), median_hours = median(floor_hours),
-              decisions_per_hour = sum(n_legislative_decisions) / sum(floor_hours),
-              .by = all_of(keys)),
-    summarise(sittings, n_sittings = n(), mean_contributions = mean(n_contributions),
-              .by = all_of(keys)),
-    by = keys, relationship = "one-to-one"
-  ) |>
-    left_join(
-      summarise(timed_speeches, median_speech_minutes = median(duration_seconds) / 60,
-                .by = all_of(keys)),
-      by = keys, relationship = "one-to-one"
-    )
-}
-
-build_sitting_records <- function(meetings, day_activity, activity, first_year, last_year) {
-  floor_sittings <- meetings |>
-    filter(between(year, first_year, last_year), meeting_type %in% c("S", "SO")) |>
-    left_join(activity$bounds, by = "meeting_url", relationship = "one-to-one") |>
-    mutate(
-      start = ymd_hms(start, tz = vienna_tz, quiet = TRUE),
-      end = ymd_hms(end, tz = vienna_tz, quiet = TRUE),
-      elapsed_hours = as.numeric(difftime(end, start, units = "hours")),
-      title_dates = map2(date, meeting_title, sitting_dates),
-      title_covered = pmap_lgl(
-        list(title_dates, as.Date(start, tz = vienna_tz), as.Date(end - 1L, tz = vienna_tz)),
-        function(dates, first_day, last_day) all(between(dates, first_day, last_day))
-      ),
-      has_clock = coalesce(state == "fertig" & as.Date(start, tz = vienna_tz) == date &
-                             elapsed_hours > 0 & elapsed_hours <= 24 & title_covered, FALSE)
-    )
-
-  # Split overnight sittings at local midnight so floor hours and legislation
-  # use the same calendar date. Intervals with missing clocks are kept for coverage.
-  intervals <- floor_sittings |>
-    filter(has_clock) |>
-    transmute(legis_period, meeting_number, start, end,
-              date = map2(as.Date(start, tz = vienna_tz), as.Date(end, tz = vienna_tz),
-                          ~ seq(.x, .y, by = "day"))) |>
-    unnest_longer(date) |>
-    mutate(midnight = ymd(as.character(date), tz = vienna_tz),
-           next_midnight = ymd(as.character(date + 1L), tz = vienna_tz),
-           start = pmax(start, midnight), end = pmin(end, next_midnight)) |>
-    filter(end > start) |>
-    arrange(legis_period, date, start) |>
-    mutate(
-      # Count overlapping minutes once if registers share an opening/closing minute.
-      seconds = pmax(0, as.numeric(end) -
-                       pmax(as.numeric(start), lag(cummax(as.numeric(end)), default = -Inf))),
-      .by = c(legis_period, date)
-    ) |>
-    summarise(floor_hours = sum(seconds) / 3600, .by = c(legis_period, date))
-
-  floor_days <- floor_sittings |>
-    transmute(legis_period, has_clock, date = title_dates) |>
-    unnest_longer(date) |>
-    summarise(all_clocks = all(has_clock), .by = c(legis_period, date)) |>
-    full_join(intervals, by = c("legis_period", "date"), relationship = "one-to-one") |>
-    left_join(select(day_activity, legis_period, date, n_legislative_decisions),
-              by = c("legis_period", "date"), relationship = "one-to-one") |>
-    mutate(has_hours = coalesce(all_clocks, TRUE) & !is.na(floor_hours),
-           n_legislative_decisions = coalesce(n_legislative_decisions, 0L),
-           floor_hours = if_else(has_hours, floor_hours, NA_real_)) |>
-    calendar_fields(date) |>
-    filter(between(year, first_year, last_year))
-
-  speech_sittings <- floor_sittings |>
-    filter(has_debate_log, state == "fertig") |>
-    select(meeting_url, legis_period, meeting_number, date, year, month)
-  speeches <- activity$speeches |>
-    filter(status == "fertig") |>
-    inner_join(speech_sittings, by = "meeting_url", relationship = "many-to-one") |>
-    distinct(meeting_url, debate_id, speech_nr, .keep_all = TRUE) |>
-    mutate(duration_seconds = speech_seconds(duration),
-           duration_seconds = if_else(duration_seconds > 0L, duration_seconds, NA_integer_))
-
-  by_sitting <- speech_sittings |>
-    left_join(
-      summarise(speeches, n_contributions = n(), n_timed = sum(!is.na(duration_seconds)),
-                .by = meeting_url),
-      by = "meeting_url", relationship = "one-to-one"
-    ) |>
-    mutate(across(c(n_contributions, n_timed), ~ coalesce(.x, 0L)))
-
-  list(floor_sittings = floor_sittings, floor_days = floor_days,
-       by_sitting = by_sitting, speeches = speeches)
-}
-
-build_sitting_analysis <- function(meetings, day_activity, activity, first_year, last_year) {
-  records <- build_sitting_records(meetings, day_activity, activity, first_year, last_year)
-  floor_sittings <- records$floor_sittings
-  floor_days <- records$floor_days
-  by_sitting <- records$by_sitting
-  speeches <- records$speeches
-
-  coverage <- full_join(
-    summarise(floor_days, days_with_floor_sitting = n(), days_with_hours = sum(has_hours),
-              .by = year),
-    summarise(floor_sittings, floor_sittings = n(), .by = year),
-    by = "year", relationship = "one-to-one"
-  ) |>
-    left_join(count(by_sitting, year, name = "sittings_with_debate_log"),
-              by = "year", relationship = "one-to-one") |>
-    mutate(sittings_with_debate_log = coalesce(sittings_with_debate_log, 0L)) |>
-    arrange(year)
-
-  clock_coverage_by_month <- floor_days |>
-    summarise(eligible_days = n(), timed_days = sum(has_hours), .by = c(month, month_label)) |>
-    arrange(month)
-
-  # Repeat the comparison in years where both measures cover at least 95%
-  # of the eligible sitting days and numbered floor sittings, respectively.
-  years <- coverage |>
-    filter(days_with_hours / days_with_floor_sitting >= .95,
-           sittings_with_debate_log / floor_sittings >= .95) |>
-    pull(year)
-  days_sample <- filter(floor_days, has_hours)
-  timed_speeches <- filter(speeches, !is.na(duration_seconds))
-
-  monthly <- summarise_sitting_calendar(days_sample, by_sitting, timed_speeches, "month") |>
-    arrange(month)
-  year_month <- summarise_sitting_calendar(
-    days_sample, by_sitting, timed_speeches, c("year", "month")
-  ) |>
-    arrange(month, year)
-
-  comparison <- compare_sitting_groups(days_sample, by_sitting, timed_speeches)
-  high_coverage <- compare_sitting_groups(
-    filter(days_sample, year %in% years), filter(by_sitting, year %in% years),
-    filter(timed_speeches, year %in% years)
-  )
-  stopifnot(length(years) > 0L,
-            all(c("July", "December", "Other months") %in% comparison$group),
-            !anyDuplicated(select(speeches, meeting_url, debate_id, speech_nr)))
-  list(years = years, coverage = coverage, clock_coverage_by_month = clock_coverage_by_month,
-       floor_days = floor_days,
-       floor_sittings = select(floor_sittings, meeting_url, legis_period, meeting_number, date,
-                               meeting_type, start, end, elapsed_hours, title_covered, has_clock, has_debate_log),
-       contributions = speeches, by_sitting = by_sitting, monthly = monthly, year_month = year_month,
-       comparison = comparison, high_coverage = high_coverage)
-}
-```
-
-```{r}
-#| label: retrieve-data
-#| include: false
-if (params$refresh) local({
-  suppressPackageStartupMessages({
-    library(ParlAT)
-    library(tidyverse)
-    library(httr2)
-  })
-  as_of <- as.Date(Sys.getenv("LEGAL_AS_OF", "2026-12-12"))
-  workers <- as.integer(Sys.getenv("LEGAL_WORKERS", "4"))
-  stopifnot(!is.na(as_of), !is.na(workers), workers >= 1L, workers <= 6L)
-
-  raw_dir <- "data/raw"
-  cache_dir <- file.path(raw_dir, "detail-cache")
-  dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
-
-  periods <- 22:28
-  items <- map(periods, function(period) {
-    message("Decisions, GP ", period)
-    get_items(institution = "NR", legis_period = period, item = "BNR",
-              type_doc = "BNR", echo = FALSE) |>
-      as_tibble() |>
-      filter(type_doc == "BNR") |>
-      distinct()
-  }) |> list_rbind()
-  meetings <- map(periods, function(period) {
-    message("Sittings, GP ", period)
-    get_plenary_meetings(institution = "NR", legis_period = period,
-                        meeting_and_activities = "meetings") |>
-      filter(is.na(date) | date <= as_of)
-  }) |> list_rbind()
-  period_dates <- as_tibble(get_legis_periods(legis_period = periods)) |>
-    select(legis_period, date_start, date_end)
-  stopifnot(!anyDuplicated(items$item_url), !anyNA(items$item_url),
-            all(periods %in% as.integer(as.roman(items$legis_period))),
-            all(periods %in% as.integer(meetings$legis_period)))
-
-  # Fetch the same official detail JSON that get_item_details() reads. The
-  # bounded batch keeps connections reusable and caches each successful record.
-  keys <- str_replace(str_extract(items$item_url, "[IVXLCDM]+/BNR/[0-9]+$"), "/BNR/", "-")
-  stopifnot(!anyNA(keys))
-  paths <- set_names(file.path(cache_dir, paste0(keys, ".rds")), items$item_url)
-  pending <- paths[!file.exists(paths)]
-  batches <- split(pending, ceiling(seq_along(pending) / 100))
-  walk2(batches, seq_along(batches), function(paths, batch) {
-    message("Decision details, batch ", batch, "/", length(batches))
-    urls <- names(paths)
-    requests <- map(urls, ~ request(.x) |>
-                      req_url_query(json = "TRUE") |>
-                      req_user_agent("Legal Seasonality (werk.statt.codes)") |>
-                      req_timeout(30) |>
-                      req_retry(max_tries = 3))
-    responses <- req_perform_parallel(requests, on_error = "continue",
-                                      max_active = workers, progress = FALSE)
-    walk(which(map_lgl(responses, ~ inherits(.x, "httr2_response"))), function(i) {
-      content <- resp_body_json(responses[[i]], simplifyVector = TRUE)$content
-      stopifnot(identical(content$doktyp, "BNR"),
-                identical(content$zitation, str_c(basename(urls[i]), "/BNR")))
-      stages <- as_tibble(content$stages) |>
-        rename(any_of(c(stage_name = "text", stage_date = "date"))) |>
-        select(any_of(c("stage_name", "stage_date")))
-      result <- tibble(
-        item_url = urls[i], item_description = content$description %||% NA_character_,
-        stages = list(stages), references = list(content$reference)
-      )
-      temporary <- tempfile(tmpdir = cache_dir)
-      saveRDS(result, temporary)
-      stopifnot(file.rename(temporary, paths[i]))
-    })
-  })
-  missing <- paths[!file.exists(paths)]
-  if (length(missing)) {
-    stop(length(missing), " detail records missing. Retry to resume. First: ",
-         names(missing)[1], call. = FALSE)
-  }
-  details <- map(unname(paths), readRDS) |>
-    list_rbind() |>
-    select(item_url, item_description, stages, references)
-
-  snapshot <- list(
-    as_of = as_of,
-    retrieved_at = Sys.time(),
-    parlat_version = as.character(packageVersion("ParlAT")),
-    parlat_sha = packageDescription("ParlAT")$RemoteSha,
-    items = select(items, legis_period, date, item_url, subject, topics, keywords),
-    meetings = select(meetings, legis_period, date, meeting_number, meeting_title,
-                      meeting_type, session_type, meeting_url),
-    period_dates = period_dates, details = details
-  )
-  temporary <- tempfile(tmpdir = raw_dir)
-  saveRDS(snapshot, temporary, compress = "xz")
-  stopifnot(file.rename(temporary, file.path(raw_dir, "parliament.rds")))
-})
-```
-
-```{r}
-#| label: retrieve-government-bills
-#| include: false
-if (params$refresh) local({
-  suppressPackageStartupMessages({
-    library(ParlAT)
-    library(tidyverse)
-  })
-  snapshot <- readRDS("data/raw/parliament.rds")
-  periods <- as.integer(snapshot$period_dates$legis_period)
-  bills <- map(periods, function(period) {
-    get_items(institution = "NR", legis_period = period, item = "RV", echo = FALSE) |>
-      as_tibble() |>
-      filter(type_doc == "RV", type_doc_long == "Regierungsvorlage: Bundes(verfassungs)gesetz") |>
-      distinct(item_url, date, legis_period)
-  }) |> list_rbind()
-  stopifnot(!anyNA(bills$date), !anyNA(bills$item_url), !anyDuplicated(bills$item_url),
-            all(as.character(as.roman(periods)) %in% bills$legis_period))
-  bills <- filter(bills, date <= snapshot$as_of)
-  attr(bills, "snapshot_retrieved_at") <- snapshot$retrieved_at
-  attr(bills, "retrieved_at") <- Sys.time()
-  temporary <- tempfile(tmpdir = "data/raw")
-  saveRDS(bills, temporary, compress = "xz")
-  stopifnot(file.rename(temporary, "data/raw/government-bills.rds"))
-})
-```
-
-```{r}
-#| label: retrieve-evidence
-#| include: false
-if (params$refresh) local({
-  # Second retrieval pass for the historical vote-date and classification audit.
-  suppressPackageStartupMessages({
-    library(tidyverse)
-    library(httr2)
-  })
-  snapshot <- readRDS("data/raw/parliament.rds")
-  initial <- build_tables(snapshot)$decisions
-  related <- initial |>
-    # Even a populated description can be truncated or use unfamiliar legal wording.
-    filter(legis_period <= 24L | decision_kind == "Other or unclassified BNR" | is.na(n_meetings) |
-             (!is.na(date_heading) & !is.na(date_stage) & date_heading != date_stage)) |>
-    transmute(item_id, ref_path = map(references, ~ unique(.x$url))) |>
-    unnest_longer(ref_path) |>
-    filter(str_detect(ref_path, "^/gegenstand/[IVXLCDM]+/[A-Z-]+/[0-9]+$")) |>
-    distinct()
-  cache_dir <- "data/raw/reference-cache"
-  dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
-
-  fetch_refs <- function(ref_paths) {
-    paths <- set_names(
-      file.path(cache_dir, str_c(str_replace_all(str_remove(ref_paths, "^/gegenstand/"), "/", "-"), ".rds")),
-      ref_paths
-    )
-    pending <- paths[!file.exists(paths)]
-    batches <- split(pending, ceiling(seq_along(pending) / 100))
-    walk2(batches, seq_along(batches), function(paths, batch) {
-      message("Vote-history audit, batch ", batch, "/", length(batches))
-      ref_paths <- names(paths)
-      requests <- map(ref_paths, ~ request(str_c("https://www.parlament.gv.at", .x)) |>
-                        req_url_query(json = "TRUE") |>
-                        req_user_agent("Legal Seasonality (werk.statt.codes)") |>
-                        req_timeout(30) |>
-                        req_retry(max_tries = 3))
-      responses <- req_perform_parallel(requests, on_error = "continue",
-                                        max_active = 6, progress = FALSE)
-      walk(which(map_lgl(responses, ~ inherits(.x, "httr2_response"))), function(i) {
-        content <- resp_body_json(responses[[i]], simplifyVector = TRUE)$content
-        timeline <- list_rbind(c(list(content$stages), content$phase$stages)) |>
-          as_tibble() |>
-          select(any_of(c("text", "date")))
-        doc <- list(
-          description = content$description %||% NA_character_,
-          doc_type = content$doktyp %||% NA_character_,
-          primary = content$reference$url[str_detect(content$reference$text %||% character(),
-                                                      "^Hauptgegenstand")],
-          timeline = timeline
-        )
-        temporary <- tempfile(tmpdir = cache_dir)
-        saveRDS(doc, temporary)
-        stopifnot(file.rename(temporary, paths[i]))
-      })
-    })
-    missing <- paths[!file.exists(paths)]
-    if (length(missing)) {
-      stop(length(missing), " reference records missing. Retry to resume. First: ",
-           names(missing)[1], call. = FALSE)
-    }
-    map(paths, readRDS)
-  }
-
-  refs <- fetch_refs(unique(related$ref_path))
-  # When the linked report contains only committee stages, follow its primary item.
-  secondary <- related |>
-    mutate(ref_path = map(ref_path, ~ refs[[.x]]$primary)) |>
-    unnest_longer(ref_path) |>
-    filter(str_detect(ref_path, "^/gegenstand/[IVXLCDM]+/[A-Z-]+/[0-9]+$")) |>
-    distinct()
-  refs <- c(refs, fetch_refs(setdiff(unique(secondary$ref_path), names(refs))))
-
-  evidence <- bind_rows(mutate(related, primary_link = TRUE),
-                        mutate(secondary, primary_link = FALSE)) |>
-    distinct(item_id, ref_path, .keep_all = TRUE) |>
-    mutate(
-      linked_description = map_chr(ref_path, ~ refs[[.x]]$description),
-      linked_doc_type = map_chr(ref_path, ~ refs[[.x]]$doc_type),
-      evidence = map2(ref_path, item_id, function(path, item_id) {
-        timeline <- refs[[path]]$timeline
-        if (!all(c("text", "date") %in% names(timeline))) return(tibble())
-        # A proposal may have several related dossiers. Require the exact decision
-        # citation in this timeline and a unique successful third reading.
-        decision_path <- str_c("/gegenstand/", item_id)
-        if (!any(str_detect(timeline$text, fixed(str_c(decision_path, "\""))), na.rm = TRUE)) {
-          return(tibble())
-        }
-        timeline |>
-          filter(str_detect(text, regex("dritter Lesung.*?>angenommen<", ignore_case = TRUE)),
-                 !str_detect(text, regex("nicht angenommen", ignore_case = TRUE))) |>
-          transmute(vote_date = dmy(date, quiet = TRUE),
-                    vote_meeting = as.integer(str_match(
-                      text, "(?:NRSITZ/|\\b)([0-9]+)(?:\"|\\. Sitzung des Nationalrates)"
-                    )[, 2])) |>
-          distinct()
-      })
-    ) |>
-    unnest(evidence, keep_empty = TRUE)
-  attr(evidence, "snapshot_retrieved_at") <- snapshot$retrieved_at
-  temporary <- tempfile(tmpdir = "data/raw")
-  saveRDS(evidence, temporary, compress = "xz")
-  stopifnot(file.rename(temporary, "data/raw/vote-evidence.rds"))
-})
-```
-
-```{r}
-#| label: retrieve-sittings
-#| include: false
-if (params$refresh) local({
-  suppressPackageStartupMessages({
-    library(tidyverse)
-    library(httr2)
-  })
-  snapshot <- readRDS("data/raw/parliament.rds")
-  requests_needed <- snapshot$meetings |>
-    filter(!is.na(date), date >= as.Date("2004-01-01"), !is.na(meeting_number)) |>
-    distinct(meeting_url) |>
-    pull(meeting_url)
-  keys <- str_replace(str_extract(requests_needed, "[IVXLCDM]+/NRSITZ/[0-9]+$"), "/NRSITZ/", "-")
-  stopifnot(!anyNA(keys), !anyDuplicated(keys))
-  cache <- "data/raw/sitting-cache"
-  dir.create(cache, recursive = TRUE, showWarnings = FALSE)
-  paths <- set_names(file.path(cache, paste0(keys, ".rds")), requests_needed)
-
-  parse_sitting <- function(response, url) {
-    # This is the official detail JSON returned for the URL used by
-    # ParlAT::get_plenary_meeting_details(), fetched once per sitting.
-    x <- resp_body_json(response, simplifyVector = TRUE)$content
-    stopifnot(identical(first(x$ityp), "NRSITZ"))
-    info <- as_tibble(x$info)
-    if (all(c("starttime", "endtime", "state") %in% names(info))) {
-      info <- info |>
-        filter(!is.na(state)) |>
-        select(starttime, endtime, state) |>
-        distinct()
-    }
-    bounds <- tibble(meeting_url = url, start = first(info$starttime %||% character()),
-                     end = first(info$endtime %||% character()), state = first(info$state %||% character()))
-    stopifnot(nrow(info) <= 1L)
-
-    debates <- x$past_debates
-    # The endpoint wraps the debate table in a list in the observed series.
-    if (!is.data.frame(debates)) {
-      debates <- first(keep(debates %||% list(), is.data.frame))
-    }
-    speeches <- tibble(debate_id = integer(), speech_nr = integer(),
-                       status = character(), speech_type = character(), duration = character())
-    if (is.data.frame(debates) && nrow(debates)) {
-      speeches <- map2(debates$speeches, debates$id, function(rows, id) {
-        if (!is.matrix(rows) || !nrow(rows)) return(NULL)
-        stopifnot(ncol(rows) >= 8L)
-        tibble(debate_id = as.integer(id), speech_nr = as.integer(rows[, 1]),
-               status = rows[, 2], speech_type = rows[, 6], duration = rows[, 8])
-      }) |> list_rbind(ptype = speeches)
-    }
-    bounds$has_debate_log <- is.data.frame(debates) && nrow(debates) > 0
-    list(bounds = bounds, speeches = mutate(speeches, meeting_url = url))
-  }
-
-  pending <- paths[!file.exists(paths)]
-  batches <- split(pending, ceiling(seq_along(pending) / 50L))
-  iwalk(batches, function(batch_paths, batch) {
-    message("Sitting details, batch ", batch, "/", length(batches))
-    urls <- names(batch_paths)
-    requests <- map(urls, ~ request(.x) |>
-                      req_url_query(json = "TRUE") |>
-                      req_user_agent("Legal Seasonality (werk.statt.codes)") |>
-                      req_timeout(45) |>
-                      req_retry(max_tries = 3))
-    responses <- req_perform_parallel(requests, on_error = "continue",
-                                      max_active = 6, progress = FALSE)
-    walk(which(map_lgl(responses, ~ inherits(.x, "httr2_response"))), function(i) {
-      record <- parse_sitting(responses[[i]], urls[i])
-      temporary <- tempfile(tmpdir = cache)
-      saveRDS(record, temporary)
-      stopifnot(file.rename(temporary, batch_paths[i]))
-    })
-  })
-  missing <- paths[!file.exists(paths)]
-  if (length(missing)) {
-    stop(length(missing), " sitting records missing. Retry to resume. First: ",
-         names(missing)[1], call. = FALSE)
-  }
-  records <- map(unname(paths), readRDS)
-  activity <- list(
-    snapshot_retrieved_at = snapshot$retrieved_at,
-    retrieved_at = Sys.time(),
-    bounds = map(records, "bounds") |> list_rbind(),
-    speeches = map(records, "speeches") |> list_rbind()
-  )
-  temporary <- tempfile(tmpdir = "data/raw")
-  saveRDS(activity, temporary, compress = "xz")
-  stopifnot(file.rename(temporary, "data/raw/sitting-details.rds"))
-})
-```
-
-```{r}
-#| label: run-analysis
+#| label: inputs
 #| include: false
 snapshot <- readRDS("data/raw/parliament.rds")
-# In GP XXII–XXVIII the new term always began in the election year.
-election_years <- unique(lubridate::year(snapshot$period_dates$date_start))
-stopifnot(!anyNA(election_years))
-evidence <- readRDS("data/raw/vote-evidence.rds")
-stopifnot(identical(attr(evidence, "snapshot_retrieved_at"), snapshot$retrieved_at))
-tables <- build_tables(snapshot, evidence)
-results <- analyse_seasonality(tables, snapshot)
-government_bills <- readRDS("data/raw/government-bills.rds")
-stopifnot(identical(attr(government_bills, "snapshot_retrieved_at"), snapshot$retrieved_at))
-# Use the full calendar so months without submissions also contribute a zero.
-bill_months <- results$monthly |>
-  filter(full_year | year == 2026) |>
-  select(year, month, rush_period, election_year, decisions) |>
-  left_join(count(government_bills, year = year(date), month = month(date), name = "submitted"),
-            by = c("year", "month"), relationship = "one-to-one") |>
-  mutate(submitted = coalesce(submitted, 0L))
+bills <- readRDS("data/raw/government-bills.rds")
 sitting_details <- readRDS("data/raw/sitting-details.rds")
-stopifnot(identical(sitting_details$snapshot_retrieved_at, snapshot$retrieved_at))
-sittings <- build_sitting_analysis(tables$meetings, tables$day_activity, sitting_details,
-                                   results$first_year, results$last_year)
-
-# Apply the same rules to 2026 while keeping it outside the historical summaries.
-current_records <- build_sitting_records(tables$meetings, tables$day_activity,
-                                         sitting_details, 2026L, 2026L)
-current_months <- summarise_sitting_calendar(
-  filter(current_records$floor_days, has_hours, date <= snapshot$as_of),
-  current_records$by_sitting,
-  filter(current_records$speeches, !is.na(duration_seconds)),
-  c("year", "month")
-)
-sitting_plot_data <- bind_rows(filter(sittings$year_month, year < 2026), current_months) |>
-  arrange(month, year)
-
-# Published benchmarks cover only the federal-law subset.
-federal_laws <- filter(results$legislation, decision_kind == "Federal legislation")
-benchmark <- tribble(
-  ~unit, ~id, ~published, ~source,
-  "Legislative period", 22, 524L, "https://www.parlament.gv.at/dokument/archiv/01ParlTransparent07-06.pdf#page=14",
-  "Legislative period", 24, 647L, "https://www.parlament.gv.at/aktuelles/pk/jahr_2013/pk0773",
-  "Legislative period", 26, 207L, "https://www.parlament.gv.at/aktuelles/pk/jahr_2019/pk0957",
-  "Legislative period", 27, 933L, "https://www.parlament.gv.at/aktuelles/pk/jahr_2024/pk1110",
-  "Calendar year", 2003, 110L, "https://www.parlament.gv.at/dokument/archiv/01ParlTransparent07-06.pdf#page=14",
-  "Calendar year", 2024, 140L, "https://www.parlament.gv.at/recherchieren/statistiken/parlament-in-zahlen/2024",
-  "Calendar year", 2025, 108L, "https://www.parlament.gv.at/recherchieren/statistiken/parlament-in-zahlen/2025"
-) |>
-  left_join(
-    bind_rows(
-      count(federal_laws, id = legis_period, name = "reconstructed") |>
-        mutate(unit = "Legislative period"),
-      count(filter(federal_laws, year >= 2003, year <= results$last_year),
-            id = year, name = "reconstructed") |>
-        mutate(unit = "Calendar year")
-    ),
-    by = c("unit", "id"), relationship = "one-to-one"
-  ) |>
-  mutate(difference = reconstructed - published)
-
-if (params$export_tables) {
-  output <- "data/derived"
-  dir.create(output, recursive = TRUE, showWarnings = FALSE)
-  exports <- c(
-    tables[c("meetings", "meeting_activity")],
-    results[map_lgl(results, is.data.frame)],
-    list(
-      bill_months = bill_months,
-      floor_days = sittings$floor_days,
-      sitting_duration = sittings$floor_sittings,
-      sitting_coverage = sittings$coverage,
-      clock_coverage_by_month = sittings$clock_coverage_by_month,
-      sitting_comparison = sittings$comparison,
-      sitting_high_coverage = sittings$high_coverage,
-      sitting_monthly = sittings$monthly,
-      sitting_year_month = sitting_plot_data,
-      sitting_speeches = sittings$by_sitting,
-      speeches = sittings$contributions
-    ),
-    list(benchmark = benchmark, decision_audit = select(tables$decisions, item_id, title, item_url, decision_kind,
-                                 date_list, date_stage, date_heading, vote_date, date_adopted, date_source,
-                                 item_description, n_meetings))
-  )
-  iwalk(exports, ~ write_csv(.x, file.path(output, str_c(.y, ".csv"))))
-  print(results$sensitivity, width = Inf)
-}
-```
-
-```{r}
-#| label: setup
-#| include: false
+stopifnot(identical(snapshot$retrieved_at, attr(bills, "snapshot_retrieved_at")),
+          identical(snapshot$retrieved_at, sitting_details$snapshot_retrieved_at))
+election_years <- year(snapshot$period_dates$date_start)
 pct <- scales::label_percent(accuracy = 0.1)
 number <- scales::label_number(accuracy = 1, big.mark = ",")
 rate <- scales::label_number(accuracy = 0.1)
-base <- results$sensitivity |> slice(1)
-profile <- results$monthly_profile
-sample_years <- str_c(results$first_year, "–", results$last_year)
-current <- filter(results$monthly, year == 2026)
+```
+
+```{r}
+#| label: simple-bnr-counts
+#| include: false
+# One row per dossier, using the date in get_items().
+monthly_counts <- function(items) {
+  items |>
+    filter(between(date, ymd("2004-01-01"), snapshot$as_of)) |>
+    distinct(item_url, .keep_all = TRUE) |>
+    count(year = year(date), month = month(date)) |>
+    complete(year = 2004:2026, month = 1:12, fill = list(n = 0L))
+}
+
+bnr_months <- monthly_counts(snapshot$items) |> rename(bnr = n)
+rv_months <- monthly_counts(bills) |> rename(submitted = n)
+
+# Count calendar days once, including continuation dates in sitting titles.
+calendar_days <- snapshot$meetings |>
+  filter(!is.na(meeting_number), !is.na(date)) |>
+  transmute(date = map2(date, meeting_title, sitting_dates)) |>
+  unnest_longer(date) |>
+  filter(between(date, ymd("2004-01-01"), snapshot$as_of)) |>
+  distinct(date)
+
+bill_months <- bnr_months |>
+  rename(decisions = bnr) |>
+  left_join(rv_months, by = c("year", "month")) |>
+  left_join(count(calendar_days, year = year(date), month = month(date), name = "sitting_days"),
+            by = c("year", "month")) |>
+  mutate(sitting_days = coalesce(sitting_days, 0L),
+         per_sitting_day = decisions / na_if(sitting_days, 0L),
+         share_observed = decisions / sum(decisions),
+         election_year = year %in% election_years,
+         rush_period = case_when(month %in% 6:7 ~ "June–July",
+                                 month %in% 11:12 ~ "November–December",
+                                 TRUE ~ "Other months"), .by = year)
+```
+
+```{r}
+#| label: monthly-summary
+#| include: false
+history <- filter(bill_months, year < 2026)
+current <- filter(bill_months, year == 2026)
 december <- filter(current, month == 12)
-december_2026 <- filter(current_months, month == 12)
-current_decisions <- filter(results$legislation, year == 2026, month == 12)
-current_nonbudget <- sum(!current_decisions$budget_broad)
-busiest_december <- results$day_activity |>
-  filter(year == 2026, month == 12) |>
-  slice_max(n_legislative_decisions, n = 1, with_ties = FALSE)
-last_sitting <- max(tables$meetings$date)
+profile_decembers <- filter(history, month == 12)
+profile <- history |>
+  summarise(mean_share = mean(share_observed),
+            mean_sitting_days = mean(sitting_days),
+            per_sitting_day = sum(decisions) / sum(sitting_days),
+            decisions = sum(decisions), sitting_days = sum(sitting_days),
+            .by = c(month, rush_period))
+other_months <- filter(history, month != 12)
+other_rate <- sum(other_months$decisions) / sum(other_months$sitting_days)
+last_sitting <- max(calendar_days$date)
 snapshot_note <- str_c("Nationalrat  ·  Last sitting: ", format(last_sitting, "%d %b %Y"),
                        "  ·  Data as of ", format(snapshot$as_of, "%d %b %Y"))
 bar_key <- "Bars show 2004–2025. Gold diamonds show 2026."
 adoption_key <- "Each BNR (Beschluss des Nationalrates) counts once, including treaty approvals and repeat votes."
-profile_decembers <- filter(results$monthly, full_year, month == 12)
-calendar_rank <- results$monthly |>
-  filter(full_year) |>
-  mutate(rank = min_rank(desc(decisions)), .by = year)
-december_top_three <- sum(calendar_rank$month == 12 & calendar_rank$rank <= 3)
-matched <- results$legislation |> filter(full_year, !is.na(n_meetings)) |> nrow()
-unmatched <- base$decisions - matched
-summer <- profile |> filter(month == 7)
-broad_budget <- results$sensitivity |> filter(sample == "Exclude budget and finance topic")
-coverage_2003 <- benchmark |> filter(unit == "Calendar year", id == 2003)
-sitting_comparison <- sittings$comparison
-december_clock <- filter(sitting_comparison, group == "December")
-july_clock <- filter(sitting_comparison, group == "July")
-other_clock <- filter(sitting_comparison, group == "Other months")
-per_hour <- scales::label_number(accuracy = 0.01)
-timing_years <- str_c(sittings$years, collapse = ", ")
-timing_coverage <- summarise(sittings$coverage, across(-year, sum))
-timing_elections <- sum(sittings$years %in% election_years)
-main_years <- seq.int(results$first_year, results$last_year)
-november_clocks <- filter(sittings$clock_coverage_by_month, month == 11)
-strict_december <- filter(sittings$high_coverage, group == "December")
-strict_other <- filter(sittings$high_coverage, group == "Other months")
 election_comparison <- bill_months |>
   filter(year < 2026) |>
   summarise(years = n_distinct(year), december = median(decisions[month == 12]),
@@ -1286,20 +534,20 @@ election_comparison <- bill_months |>
 elections <- filter(election_comparison, election_year)
 other_years <- filter(election_comparison, !election_year)
 year_end_counts <- bill_months |>
-  filter(year <= results$last_year, month %in% 11:12) |>
+  filter(year < 2026, month %in% 11:12) |>
   summarise(total = sum(decisions), .by = c(year, election_year))
 year_end_range <- function(counts) str_c(range(counts), collapse = "–")
 ```
 
 What caught my eye in [ORF’s account](https://orf.at/stories/3450726/) of the Austrian government’s *Herbst der Ergebnisse* (“autumn of results”) was how much of that autumn came down to three days in December. On 9 December 2026, [Chancellor Christian Stocker](https://www.bundeskanzleramt.gv.at/bundeskanzleramt/nachrichten-der-bundesregierung/2026/12/bundeskanzler-stocker-bundesregierung-hat-herbst-der-ergebnisse-geliefert.html) said the government had put **40 proposals** before Parliament for a vote that week.
 
-By the time the Nationalrat closed its [last scheduled sitting of the year](https://www.parlament.gv.at/aktuelles/mediathek/XXVIII/NRSITZ/114?DEBATTE=400) on 11 December, MPs had taken **`r december$decisions` decisions in three days**. They voted to [reform military and civilian service](https://www.parlament.gv.at/aktuelles/pk/jahr_2026/pk1211) and to [allow pharmacists to administer vaccines](https://www.parlament.gv.at/aktuelles/pk/jahr_2026/pk1232), among other things. I counted every decision coded `BNR` from 9 to 11 December. Of those, `r sum(current_decisions$decision_kind == 'Federal legislation')` concerned federal legislation. The other six concerned international agreements.
+By the time the Nationalrat closed its [last scheduled sitting of the year](https://www.parlament.gv.at/aktuelles/mediathek/XXVIII/NRSITZ/114?DEBATTE=400) on 11 December, MPs had taken **`r december$decisions` decisions in three days**. They voted to [reform military and civilian service](https://www.parlament.gv.at/aktuelles/pk/jahr_2026/pk1211) and to [allow pharmacists to administer vaccines](https://www.parlament.gv.at/aktuelles/pk/jahr_2026/pk1232), among other things. I counted every decision coded `BNR` from 9 to 11 December. The government’s 40 proposals and Parliament’s decisions cover different business. BNR includes parliamentary initiatives, treaty approvals and repeat votes as well as decisions on government bills.
 
 Is that a lot for December? I wanted to see how those three days compared with previous Decembers and with the rest of the year. If the Nationalrat regularly rushes to finish before Christmas, does it do the same before the summer break?
 
 # Just the results, please {.unnumbered}
 
-**December 2026 was busy even by December standards.** Only `r sum(profile_decembers$decisions > december$decisions)` of the `r base$years` previous Decembers recorded more decisions. The two busiest months in the average year were July and December. Together they accounted for **`r pct(summer$mean_share + base$december)`** of annual decisions.
+**December 2026 was busy even by December standards.** Only `r sum(profile_decembers$decisions > december$decisions)` of the 22 previous Decembers recorded more decisions. The two busiest months in the average year were July and December. Together they accounted for **`r pct(sum(profile$mean_share[profile$month %in% c(7, 12)]))`** of annual decisions.
 
 **The peaks in government submissions came a month earlier.** The government typically tabled the most bills in November and June. The 2026 figures run through `r format(snapshot$as_of, "%d %B")`.
 
@@ -1330,13 +578,13 @@ bill_months |>
 ![Sitting days and decisions per sitting day](index_files/figure-html/fig-sittings-1.png){group="seasonality_results"}
 :::
 
-**December sittings were busier.** In `r sample_years`, the Nationalrat took `r rate(base$december_rate)` decisions per sitting day in December, compared with `r rate(base$other_month_rate)` in the rest of the year. In December 2026 the figure was `r rate(december$per_sitting_day)`.
+**December sittings were busier.** In 2004–2025, the Nationalrat took `r rate(profile$per_sitting_day[profile$month == 12])` decisions per sitting day in December, compared with `r rate(other_rate)` in the rest of the year. In December 2026 the figure was `r rate(december$per_sitting_day)`.
 
 # Decisions taken by the Nationalrat
 
-From `r results$first_year` to `r results$last_year`, the Nationalrat took a median of **`r median(profile_decembers$decisions)` decisions each December**. The record was `r max(profile_decembers$decisions)` in `r profile_decembers$year[which.max(profile_decembers$decisions)]`. But look at the other end of the December column. Why are several years clustered around just four or five decisions?
+From 2004 to 2025, the Nationalrat took a median of **`r median(profile_decembers$decisions)` decisions each December**. The record was `r max(profile_decembers$decisions)` in `r profile_decembers$year[which.max(profile_decembers$decisions)]`. But look at the other end of the December column. Why are several years clustered around just four or five decisions?
 
-The red circles mark the six [Nationalrat election years](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html) in the sample. Every election took place in September or October. The blue circles show the other complete years. Each box summarises all `r base$years` complete years. I use the year of each new term’s first sitting to flag election years. In this sample all six elections and their corresponding first sittings fell in the same calendar year.
+The red circles mark the six [Nationalrat election years](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html) in the sample. Every election took place in September or October. The blue circles show the other complete years. Each box summarises all 22 complete years. I use the year of each new term’s first sitting to flag election years. In this sample all six elections and their corresponding first sittings fell in the same calendar year.
 
 ```{r}
 #| label: fig-adopted-bills
@@ -1389,7 +637,7 @@ The Nationalrat received **`r bill_months$submitted[bill_months$year == 2026 & b
 |:---|:---|:---|
 | Unit | One decision with the document code BNR | One government bill submitted to the Nationalrat |
 | Origin | All routes, including government and parliamentary initiatives and treaties | Federal government only |
-| Date | Decision by the Nationalrat | Receipt by the Nationalrat |
+| Date | Date listed for the BNR | Receipt by the Nationalrat |
 | Stage | A decision has been taken | The bill may or may not pass |
 | ParlAT code | `BNR` (*Beschluss des Nationalrates*) | `RV` (*Regierungsvorlage*) |
 
@@ -1417,7 +665,7 @@ The election-year slowdown is already visible in November’s submissions. The g
 
 How much of a year’s parliamentary business fits into those three December days? They accounted for **`r pct(december$share_observed)`** of the `r number(sum(current$decisions))` decisions recorded in 2026. July came second, with `r number(current$decisions[current$month == 7])` decisions.
 
-Across `r sample_years`, the Nationalrat took `r number(base$decisions)` decisions in this dataset. In the average year, June and July together accounted for **`r pct(base$june_july)`** of decisions and November and December for **`r pct(base$nov_dec)`**. I first calculate each month’s share of its own year’s output, then average the shares so that busy years carry the same weight as quieter ones.
+Across 2004–2025, the Nationalrat took `r number(sum(history$decisions))` decisions in this dataset. In the average year, June and July together accounted for **`r pct(sum(profile$mean_share[profile$month %in% 6:7]))`** of decisions and November and December for **`r pct(sum(profile$mean_share[profile$month %in% 11:12]))`**. I first calculate each month’s share of its own year’s output, then average the shares so that busy years carry the same weight as quieter ones.
 
 ```{r}
 #| label: fig-cycle
@@ -1427,39 +675,15 @@ Across `r sample_years`, the Nationalrat took `r number(base$decisions)` decisio
 plot_monthly_cycle(profile, current) |> with_snapshot_note(snapshot_note, bar_key)
 ```
 
-July and December each accounted for about a fifth of the decisions in a typical year (`r pct(summer$mean_share)` and `r pct(base$december)`, respectively). November was quieter, at `r pct(profile$mean_share[profile$month == 11])`. December ranked among the three busiest months in `r december_top_three` of `r base$years` complete years, counting ties. Only `r sum(profile_decembers$share_annual > december$share_observed)` of those Decembers accounted for a larger share of the year’s decisions than December 2026 has so far.
-
 ```{r}
-#| label: simple-bnr-counts
+#| ref.label: simple-bnr-counts
+#| eval: false
 #| echo: true
 #| code-fold: true
-#| code-summary: Show the monthly BNR query
-library(tidyverse)
-library(lubridate)
-
-bnr_items <- if (exists("snapshot")) {
-  snapshot$items
-} else {
-  map(22:28, \(gp) ParlAT::get_items(
-    institution = "NR", legis_period = gp,
-    item = "BNR", type_doc = "BNR", echo = FALSE
-  )) |>
-    list_rbind() |>
-    filter(type_doc == "BNR")
-}
-
-bnr_months <- bnr_items |>
-  filter(between(date, ymd("2004-01-01"), ymd("2026-12-12"))) |>
-  distinct(item_url, .keep_all = TRUE) |>
-  count(year = year(date), month = month(date), name = "bnr") |>
-  complete(year = 2004:2026, month = 1:12, fill = list(bnr = 0L))
-
-bnr_summary <- bnr_months |>
-  filter(year < 2026) |>
-  summarise(average = mean(bnr), median = median(bnr), .by = month)
+#| code-summary: Show the monthly counts from the ParlAT lists
 ```
 
-How often do the same months stand out in the raw counts? The first heatmap uses the date listed by ParlAT for each BNR record. The second shows each month’s share of the year, using the checked decision dates. The date check moves one record from February to January 2004.
+How consistently do July and December stand out? Each row below shows a year of decisions, including months with none.
 
 ```{r}
 #| label: fig-bnr-tiles
@@ -1493,44 +717,11 @@ with_snapshot_note(heatmap_counts, c(snapshot_note,
   "Analysis by Roland Schmidt  |  @zoowalk.bsky.social  |  https://werk.statt.codes"))
 ```
 
-```{r}
-#| label: fig-heatmap
-#| fig-height: 6.7
-#| fig-cap: "Monthly shares within individual years. Darker cells indicate more of that year’s decisions."
-#| fig-alt: "The heatmap shows repeated peaks in July and December. A gold outline marks December 2026 in the year-to-date row."
-plot_monthly_heatmap(results$monthly) |> with_snapshot_note(snapshot_note)
-```
-
-<details>
-<summary>View monthly decision shares by year</summary>
-
-```{r}
-#| label: tbl-heatmap-data
-#| results: asis
-heatmap_data <- results$monthly |>
-  filter(full_year | year == 2026) |>
-  mutate(
-    year_label = str_c(year, if_else(election_year, " (election)", ""),
-                       if_else(covid_2020_2021, " (early COVID)", ""),
-                       if_else(full_year, "", " (to 12 Dec)")),
-    month_label = factor(month_label, levels = month.abb),
-    share = pct(share_observed)
-  ) |>
-  select(Year = year_label, month_label, share) |>
-  pivot_wider(names_from = month_label, values_from = share, names_sort = TRUE)
-
-cat('<div class="table-responsive" tabindex="0" role="region" aria-label="Monthly decision shares by year">\n')
-print(knitr::kable(heatmap_data, format = "html", caption = "Share of each year’s decisions by month."))
-cat("</div>\n")
-```
-
-</details>
-
 # More sitting days or busier sitting days?
 
 The Nationalrat sat on **`r december$sitting_days` days** in December 2026, close to the historical December average of `r rate(profile$mean_sitting_days[profile$month == 12])`. What stood out was the workload on those days. The Nationalrat adopted **`r rate(december$per_sitting_day)` decisions per day**.
 
-Pooling all complete years, December accounted for **`r pct(base$december_pooled_share)`** of decisions and **`r pct(base$december_sitting_share)`** of recorded plenary sitting days. Its sitting days averaged **`r rate(base$december_rate)` decisions**, compared with **`r rate(base$other_month_rate)`** during the rest of the year. July also averaged `r rate(summer$per_sitting_day)` decisions per sitting day. The calculations include days with a recorded sitting and zero decisions. If two numbered sittings share a date, that date contributes one day to the denominator.
+For each month I divide the number of BNR records by the number of distinct sitting days, including days with no decisions. Two sittings on the same day count as one day. This gives a monthly workload estimate. A BNR list date can differ from the vote date, so I avoid attributing individual decisions to particular sittings.
 
 ```{r}
 #| label: fig-sittings
@@ -1540,9 +731,7 @@ Pooling all complete years, December accounted for **`r pct(base$december_pooled
 plot_sitting_intensity(profile, current) |> with_snapshot_note(snapshot_note, bar_key)
 ```
 
-## Longer sittings or more decisions per hour?
-
-Sitting days ran longer in July, and numbered sittings averaged more contributions. A typical July sitting day lasted `r rate(july_clock$median_hours)` hours, compared with `r rate(other_clock$median_hours)` in months other than July and December. December’s typical sitting day lasted `r rate(december_clock$median_hours)` hours. Both peaks still stand out once I divide the decisions by elapsed sitting time.
+## How long do sittings and speeches last?
 
 The opening and closing times and the speech register come from Parliament’s sitting records. I split overnight sittings at midnight Vienna time and leave out days with incomplete clocks. For speech counts, I keep each numbered sitting intact. A register with no completed contributions counts as zero. A missing register contributes no observation.
 
@@ -1600,180 +789,44 @@ hours_by_month <- clocks |>
 simple_sittings <- list(hours_by_month, frequency, lengths_by_month) |>
   reduce(full_join, by = c("year", "month")) |>
   arrange(month, year)
-```
-
-```{r}
-#| label: check-sitting-months
-#| include: false
-stopifnot(isTRUE(all.equal(
-  simple_sittings, select(sitting_plot_data, all_of(names(simple_sittings))),
-  check.attributes = FALSE
-)))
+december_2026 <- filter(simple_sittings, year == 2026, month == 12)
 ```
 
 ```{r}
 #| label: fig-sitting-speeches
 #| fig-height: 6.7
 #| fig-cap: "Sitting duration, speech length and speech frequency by month. Each circle represents one year from 2004 to 2025. Red circles mark Nationalrat election years. Gold diamonds show each month of 2026 with a sitting. The Nationalrat did not sit in August 2026."
-#| fig-alt: "Three panels show monthly boxplots of year-level sitting hours, speech duration and speech counts. Red circles mark election years. Gold diamonds for eleven months show the 2026 values against the 2004–2025 distributions. The table gives values and sample sizes."
+#| fig-alt: "Three panels show monthly boxplots of year-level sitting hours, speech duration and speech counts. Red circles mark election years. Gold diamonds for eleven months show the 2026 values against the 2004–2025 distributions."
 plot_sitting_speeches(simple_sittings) |>
   with_snapshot_note(snapshot_note, "Boxes and circles cover 2004–2025.")
 ```
 
 Across the three regular sittings on 9–11 December 2026, the median sitting day lasted **`r rate(december_2026$median_hours)` hours**. The median contribution lasted **`r rate(december_2026$median_speech_minutes)` minutes**, and each sitting averaged **`r rate(december_2026$mean_contributions)` contributions**.
 
-The boxes give each year from 2004 to 2025 equal weight. Each box spans the middle half of the yearly values, and the whiskers reach the furthest observations within 1.5 interquartile ranges of the quartiles. The table gives the observed values and their sample sizes.
+The boxes give each year from 2004 to 2025 equal weight. Each box spans the middle half of the yearly values, and the whiskers reach the furthest observations within 1.5 interquartile ranges of the quartiles. August has very few sittings, so its boxes tell us little about a typical year.
 
-Across the full period, August has usable data for just `r sittings$monthly$n_days[sittings$monthly$month == 8]` sitting days and `r sittings$monthly$n_sittings[sittings$monthly$month == 8]` speech registers.
+# Does the pattern hold across terms?
 
-<details>
-<summary>View the underlying sitting and speech values by month and year</summary>
-
-```{r}
-#| label: tbl-sitting-speeches
-#| tbl-cap: "One row per month and year with recorded sitting time or speech activity."
-sitting_plot_data |>
-  transmute(
-    Month = month.name[month], Year = year, `Timed days` = n_days,
-    `Median hours per day` = rate(median_hours),
-    `Sittings with speech logs` = n_sittings,
-    `Median minutes per contribution` = rate(median_speech_minutes),
-    `Mean contributions per sitting` = number(mean_contributions)
-  ) |>
-  knitr::kable(align = c("l", rep("r", 6)))
-```
-
-</details>
-
-```{r}
-#| label: tbl-sitting-time
-#| tbl-cap: "Sitting duration and speech activity in 2004–2025, with December 2026 shown separately."
-sitting_comparison |>
-  bind_rows(mutate(december_2026, group = "December 2026")) |>
-  transmute(
-    Month = group, `Timed days` = n_days,
-    `Median hours per day` = rate(median_hours),
-    `Decisions per hour` = per_hour(decisions_per_hour),
-    `Mean contributions per sitting` = number(mean_contributions),
-    `Median minutes per contribution` = rate(median_speech_minutes)
-  ) |>
-  knitr::kable(align = c("l", rep("r", 5)))
-```
-
-In 2004–2025, December averaged `r number(december_clock$mean_contributions)` completed contributions per sitting, compared with `r number(other_clock$mean_contributions)` in months outside July and December. The median contribution was `r rate(december_clock$median_speech_minutes)` minutes in December and `r rate(other_clock$median_speech_minutes)` in those other months. These are contributions from the entire plenary agenda, including brief interventions, so the figures describe the mix of floor activity across sittings.
-
-In the historical sample, opening and closing times were usable for `r number(timing_coverage$days_with_hours)` of `r number(timing_coverage$days_with_floor_sitting)` days with regular or special sittings. Coverage was lowest in November, at `r november_clocks$timed_days` of `r november_clocks$eligible_days` days. Speech logs covered `r number(timing_coverage$sittings_with_debate_log)` of `r number(timing_coverage$floor_sittings)` numbered sittings. I split overnight sittings at midnight and use elapsed opening-to-closing time, including breaks. A clock record must cover every date named in the sitting title. The speech figures group contributions by the opening month of the numbered sitting. [Parliament’s documentation for plenary sittings](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/plenarsitzungen)
-
-The December rate remains higher in the `r length(sittings$years)` years with at least 95% coverage for both clocks and speech registers (`r timing_years`). Election years account for `r timing_elections` of those `r length(sittings$years)` years and `r sum(main_years %in% election_years)` of `r length(main_years)` years in the full sample. The gap narrows to `r per_hour(strict_december$decisions_per_hour)` versus `r per_hour(strict_other$decisions_per_hour)` decisions per hour, and December’s longer sitting days and higher speech counts disappear in that subset. The estimates for duration and speech frequency are sensitive to which years we use.
-
-<details>
-<summary>View sitting-clock coverage by month</summary>
-
-```{r}
-#| label: tbl-clock-coverage
-#| tbl-cap: "Days with usable opening and closing times among days with regular or special sittings, 2004–2025."
-sittings$clock_coverage_by_month |>
-  transmute(
-    Month = month.name[month], `Eligible days` = eligible_days, `Timed days` = timed_days,
-    Coverage = pct(timed_days / eligible_days)
-  ) |>
-  knitr::kable(align = c("l", rep("r", 3)))
-```
-
-</details>
-
-## The last sitting weeks before the breaks
-
-The dates of the last sittings before a break vary from year to year. As a second check, I took the last two ISO weeks with a regular sitting in June–July and in November–December of each year, using the weeks observed so far for 2026. The table counts recorded sitting days within those weeks and the corresponding month bands. This uses the sitting calendar to choose the windows, independently of the volume of decisions. Parliament’s ordinary session follows a September-to-July schedule. Christmas is a break in the sitting calendar within that session. [Parliament’s explanation of the session calendar](https://www.parlament.gv.at/verstehen/nationalrat/aufgaben/index.html)
-
-```{r}
-#| label: tbl-recess
-#| tbl-cap: "The final two regular sitting weeks in each seasonal window."
-results$recess_window |>
-  arrange(desc(full_year), match(window, c("June–July", "November–December", "Other sitting days"))) |>
-  transmute(
-    Period = if_else(full_year, sample_years, "2026 to date"),
-    Window = recode_values(window,
-                           from = c("June–July", "November–December", "Other sitting days"),
-                           to = c("Before the summer break", "Near year-end", "Other sitting days")),
-    Days = sitting_days, Decisions = decisions,
-    `Share of days` = pct(share_days), `Share of decisions` = pct(share_decisions),
-    `Decisions per day` = rate(per_sitting_day)
-  ) |>
-  knitr::kable(align = c("l", "l", rep("r", 5)))
-```
-
-A stricter recess definition would use Parliament’s published session dates for the summer and the last regular sitting in its annual work plans for Christmas. Those dates would let us distinguish planned breaks from unusually long gaps and test how much the result depends on including extraordinary sittings. [Historical session dates](https://www.parlament.gv.at/dokument/unterlagen/Tagungen-ab-der-V.-GP.pdf)
-
-```{r}
-#| label: tbl-busiest
-#| tbl-cap: "The ten busiest sitting dates from 2004 through 12 December 2026, ordered by decisions and then by date."
-results$busiest_days |>
-  transmute(Date = as.character(date), `Legislative period` = as.character(as.roman(legis_period)),
-            `Sitting numbers recorded on the date` = meeting_numbers,
-            Decisions = n_legislative_decisions) |>
-  knitr::kable()
-```
-
-The busiest day of the December 2026 run was `r format(busiest_december$date, "%d %B")`, with `r busiest_december$n_legislative_decisions` decisions. It fell just short of the `r min(results$busiest_days$n_legislative_decisions)` decisions needed to make the top ten.
-
-# How does the pattern vary across legislative periods?
-
-The June–July and November–December shares vary across legislative periods. These are shares of all observed decisions within each term. Even completed terms begin and end in different months, and the figures for the ongoing XXVIII term include all `r december$decisions` decisions from December 2026. The differences combine the annual rhythm with election timing and the length of each term. The XXII period also has incomplete decision coverage for 2003.
+A term can start or end just before a busy month. The first and last terms also cover only part of their legislative periods, so I treat the differences as descriptive.
 
 ```{r}
 #| label: fig-legislative-periods
 #| fig-height: 4
 #| fig-cap: "June–July and November–December shares by Nationalrat legislative period."
-#| fig-alt: "The relative weight of summer and year-end decisions varies by legislative period. The table below gives both shares and flags partial coverage."
-plot_periods(results$period_profile) |> with_snapshot_note(snapshot_note)
+#| fig-alt: "The relative weight of summer and year-end decisions varies by legislative period."
+terms <- snapshot$items |>
+  filter(between(date, ymd("2004-01-01"), snapshot$as_of)) |>
+  distinct(item_url, .keep_all = TRUE) |>
+  summarise(june_july = mean(month(date) %in% 6:7),
+            nov_dec = mean(month(date) %in% 11:12), .by = legis_period) |>
+  mutate(legis_period = as.integer(as.roman(legis_period)), ongoing = legis_period == 28L) |>
+  arrange(legis_period)
+plot_periods(terms) |> with_snapshot_note(snapshot_note)
 ```
-
-<details>
-<summary>View decision shares by legislative period</summary>
-
-```{r}
-#| label: tbl-period-data
-#| tbl-cap: "Share of each legislative period’s observed decisions in the two seasonal windows."
-results$period_profile |>
-  transmute(
-    `Legislative period` = as.character(as.roman(legis_period)),
-    `June–July` = pct(june_july), `November–December` = pct(nov_dec),
-    Coverage = case_when(
-      ongoing ~ "Ongoing at cutoff",
-      legis_period == 22L ~ "Undercoverage in 2003",
-      TRUE ~ "Completed period"
-    )
-  ) |>
-  knitr::kable(align = c("l", "r", "r", "l"))
-```
-
-</details>
-
-## Budget legislation, elections and COVID
-
-Budget votes could create a peak even if other decisions were spread more evenly. The narrow check drops finance acts, budget frameworks and accompanying legislation identified from titles or the Parliament’s federal-budget keywords. The broader check also drops every record tagged *Budget und Finanzen*. I reran the analysis without Nationalrat election years and, separately, without 2020–2021. Both sets of years are included in the main figures. In the budget checks, the sitting calendar stays the same, including days whose remaining output becomes zero. [Interior Ministry election archive](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html)
-
-```{r}
-#| label: tbl-sensitivity
-#| tbl-cap: "Seasonal shares and December sitting-day intensity under alternative historical samples through 2025."
-results$sensitivity |>
-  transmute(Sample = sample, Years = years, Decisions = number(decisions),
-            `Jun–Jul` = pct(june_july), `Nov–Dec` = pct(nov_dec),
-            Dec = pct(december), `Dec decisions/day` = rate(december_rate),
-            `Other decisions/day` = rate(other_month_rate)) |>
-  knitr::kable(align = c("l", rep("r", 7)))
-```
-
-In December 2026, the broader budget check leaves **`r current_nonbudget` of `r december$decisions` decisions**, or `r rate(current_nonbudget / december$sitting_days)` per sitting day.
-
-Across the historical sample, December still averaged `r rate(broad_budget$december_rate)` decisions per sitting day after excluding the broader budget and finance category, compared with `r rate(broad_budget$other_month_rate)` elsewhere in the calendar. The gap also persists when election years or the early COVID years are removed. Adding the undercovered year 2003 makes little difference to the seasonal shares.
 
 # What the calendar can tell us
 
-There is a Christmas rush, and July is just as striking. The Nationalrat tends to take more decisions on each sitting day in both months. The exception is December in autumn election years, when MPs take very few decisions.
-
-Does a busy December mean MPs rushed the bills through? A vote tells us when the process ended in the Nationalrat. To measure how quickly it moved, we would need to follow each bill from introduction through committee to the final vote.
+July and December stand out even after accounting for the number of sitting days. Government submissions tend to peak a month earlier. These are separate monthly counts. To find out whether individual bills move faster before a break, we would have to follow each bill from submission to its vote.
 
 # From Parliament’s records to the figures
 
@@ -1785,96 +838,24 @@ Does a busy December mean MPs rushed the bills through? A vote tells us when the
 %%{init: {"flowchart": {"diagramPadding": 32}}}%%
 flowchart TD
   R["<b>get_items()</b><br/>Government bills (RV)"] --> B(["Monthly submissions and decisions<br/>by election year status"])
-  P["<b>get_legis_periods()</b><br/>Term boundaries and election years"] --> A
-  P --> B
-  I["<b>get_items()</b><br/>Nationalrat decision records (BNR)"] --> D["<b>Decision and vote-history JSON</b><br/>Check decision dates and flag federal laws"]
-  D --> B
-  M["<b>get_plenary_meetings()</b><br/>Nationalrat plenary sittings"] --> J
-  D --> J["Match decisions<br/>to sitting dates within each term"]
-  M --> T["<b>Sitting-detail JSON</b><br/>Opening and closing times, speech register"]
-  J --> A["Summarise decisions by month and term<br/>and count decisions per sitting day"]
-  J --> H["Split elapsed hours at midnight<br/>Group speeches by the sitting’s opening month"]
-  T --> H
-  A --> G(["Annual cycle and heatmap<br/>Sitting intensity and term comparison"])
-  H --> S(["Sitting-duration and speech boxplots<br/>and decisions per hour"])
+  I["<b>get_items()</b><br/>Nationalrat decisions (BNR)"] --> B
+  P["<b>get_legis_periods()</b><br/>Term start years"] --> B
+  I --> A(["Monthly shares, heatmap<br/>and term comparison"])
+  M["<b>get_plenary_meetings()</b><br/>Distinct sitting days"] --> J(["Decisions per sitting day"])
+  I --> J
+  M --> T["Sitting records<br/>Opening and closing times, speech register"]
+  T --> S(["Sitting hours, speech length<br/>and contributions per sitting"])
 ```
 
-::: {.callout-note collapse="true" appearance="minimal"}
-## The flowchart as text
-
-`get_items()` lists government bills by receipt date and Nationalrat decisions by dossier, `get_plenary_meetings()` supplies the sitting calendar, and `get_legis_periods()` gives the term boundaries. I inspected the detail records with `get_item_details()` and `get_plenary_meeting_details()`. The retrieval chunks in this document batch requests to the same Parliament JSON endpoints to identify federal laws, check conflicting adoption dates, and extract sitting times and speeches.
-
-Matching decisions to sitting dates gives the monthly cycle, the heatmap, the decisions-per-sitting-day figure, and the comparison across legislative periods. The sitting times and speech records give the duration and speech boxplots and, combined with the decision counts, the decisions-per-hour comparison.
-:::
-
-## What counts as a decision?
-
-I count each unique `GP/BNR/number` once. I use both `item = "BNR"` and `type_doc = "BNR"` to exclude other document types. This includes federal laws, approvals of international agreements and separate repeat votes (*Beharrungsbeschlüsse*). A package counts once, however many statutes it amends. [Parliament’s decision dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/beschluesse/index.html)
-
-The open-data decision series starts in the XXII legislative period. For a coverage check I compare only the federal-law subset with Parliament’s published law counts. For 2003, that subset contains `r coverage_2003$reconstructed` decisions against `r coverage_2003$published` in Parliament’s published tally. The historical comparison therefore uses January `r results$first_year` through December `r results$last_year`. The other five benchmark counts match Parliament’s published totals, including 140 decisions in 2024 and 108 in 2025. [The XXII-period tally](https://www.parlament.gv.at/dokument/archiv/01ParlTransparent07-06.pdf#page=14)
-
-The 2026 figures use data through `r format(snapshot$as_of, "%d %B %Y")`. The [Nationalrat work plan](https://www.parlament.gv.at/dokument/swbrett/80300/0010/Arbeitsplan_Nationalrat_September_2026_bis_Juli_2027.pdf#page=2) ended with the 11 December sitting. A later special sitting would fall outside this snapshot. When available, a linked successful third-reading date takes precedence. Otherwise I use the date in the decision heading or the Nationalrat stage, checking the dates against the sitting calendar. The records include multi-day sittings, and some historical dossiers use the filing date as the Nationalrat stage date. `r if (unmatched == 0L) "Every decision in the main sample matched a recorded sitting date in its legislative period." else str_c(number(unmatched), " decisions in the main sample have no matching sitting date. They contribute to monthly output and are excluded from sitting-day rates.")` [Parliament’s plenary dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/plenarsitzungen)
-
-## Identifying election years
-
-The snapshot stores the result of `ParlAT::get_legis_periods(legis_period = 22:28)`. Its `date_start` gives the start of the term. For example, the [2024 election](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html) took place on 29 September and the new term began on 24 October. I checked the calendar years against the Interior Ministry archive. For a study of the weeks around polling day, or a term that starts after New Year, I would use the election dates themselves.
+The [Parliament data](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz) come from legislative periods XXII–XXVIII. For decisions I use `item = "BNR"` and `type_doc = "BNR"`. For government submissions I keep only RV records classified as *Regierungsvorlage: Bundes(verfassungs)gesetz*. I count each dossier URL once. I use the listed BNR date as a proxy for the decision date. For example, [148/BNR](https://www.parlament.gv.at/gegenstand/XXII/BNR/148) appears on 2 February 2004 even though the [vote](https://www.parlament.gv.at/gegenstand/XXII/I/348) took place on 29 January.
 
 ```{r}
-#| label: term-start-years
-#| echo: true
-lubridate::year(snapshot$period_dates$date_start)
+#| label: export-tables
+#| include: false
+if (params$export_tables) {
+  dir.create("data/derived", recursive = TRUE, showWarnings = FALSE)
+  write_csv(bill_months, "data/derived/bill_months.csv")
+  write_csv(simple_sittings, "data/derived/sitting_year_month.csv")
+  write_csv(terms, "data/derived/terms.csv")
+}
 ```
-
-## Can we see the same pattern with just `get_items()`?
-
-<details>
-<summary>Compare the short BNR query with the narrower count of federal laws</summary>
-
-The [monthly BNR query](#fig-bnr-tiles) counts unique records by their list date, including months with zero records.
-
-Here I put the two counts side by side for the same years and months. The horizontal lines in the boxes show medians, as in the main chart. The dots show the means calculated by ggplot2. I keep 2026 out of both historical summaries.
-
-```{r}
-#| label: fig-bnr-check
-#| fig-width: 8.6
-#| fig-height: 6.5
-#| fig-cap: "Monthly counts from the ParlAT list and from the federal-law subset. Each box covers 16 non-election years or six election years."
-#| fig-alt: "The two counts peak in July and December in non-election years. Both show a sharp autumn slowdown in election years. Counting all BNR records generally gives higher values."
-#| code-fold: true
-#| echo: true
-bnr_check <- bill_months |>
-  select(year, month, election_year) |>
-  left_join(count(federal_laws, year, month, name = "decisions"), by = join_by(year, month)) |>
-  mutate(decisions = coalesce(decisions, 0L)) |>
-  left_join(bnr_months, by = join_by(year, month), relationship = "one-to-one")
-
-stopifnot(!anyNA(bnr_check$bnr), nrow(bnr_check) == nrow(bnr_months))
-bnr_history <- filter(bnr_check, year < 2026)
-
-bnr_history |>
-  pivot_longer(c(bnr, decisions), names_to = "series", values_to = "n") |>
-  mutate(group = if_else(election_year, "Election years", "Non-election years"),
-         group = factor(group, c("Non-election years", "Election years"))) |>
-  ggplot(aes(factor(month, 1:12, month.abb), n, colour = series)) +
-  geom_boxplot(width = .72, fill = NA, outlier.shape = 1, outlier.size = 1.4) +
-  stat_summary(fun = mean, geom = "point", position = position_dodge(.72),
-               size = 1.8, show.legend = FALSE) +
-  facet_wrap(vars(group), ncol = 1, axes = "all_x") +
-  scale_colour_manual(NULL, values = c(bnr = "#B34C22", decisions = "#214D70"),
-                      labels = c(bnr = "All BNR records", decisions = "Laws passed")) +
-  labs(title = "The same two peaks, different counts",
-       subtitle = "2004–2025. Solid dots show means, lines show medians and open circles show outliers.",
-       x = NULL, y = "Decisions per month",
-       caption = "Austrian Parliament via {ParlAT}  ·  Data as of 12 Dec 2026\nAnalysis by Roland Schmidt  |  @zoowalk.bsky.social  |  https://werk.statt.codes") +
-  seasonality_theme() +
-  theme(legend.position = "top", legend.justification = "left", legend.location = "plot",
-        legend.box.spacing = grid::unit(2, "pt"),
-        panel.grid.major.x = element_blank(), panel.grid.minor = element_blank(),
-        strip.text = element_text(hjust = 0, face = "bold"))
-```
-
-Both methods put July and December at the top. In July, the list averages `r rate(bnr_summary$average[bnr_summary$month == 7])` records against `r rate(mean(bnr_history$decisions[bnr_history$month == 7]))` laws. In December the averages are `r rate(bnr_summary$average[bnr_summary$month == 12])` and `r rate(mean(bnr_history$decisions[bnr_history$month == 12]))`, respectively. Across `r sample_years`, the short query counts **`r number(sum(bnr_history$bnr))` records** against **`r number(sum(bnr_history$decisions))` laws**. The counts agree in `r sum(bnr_history$bnr == bnr_history$decisions)` of `r nrow(bnr_history)` months.
-
-In December 2026 the list contains **`r bnr_check$bnr[bnr_check$year == 2026 & bnr_check$month == 12]` records**. The Nationalrat passed **`r sum(current_decisions$decision_kind == 'Federal legislation')` laws**. The six other records concern international agreements, including an objection to a treaty accession. A separate issue is the date. For example, [148/BNR](https://www.parlament.gv.at/gegenstand/XXII/BNR/148) appears in the list on 2 February 2004, although the Nationalrat [voted on 29 January](https://www.parlament.gv.at/gegenstand/XXII/I/348). I use verified decision dates for the sitting analysis and the main charts. The short query uses the list date.
-
-</details>
