@@ -467,3 +467,83 @@ One observation is one unique Nationalrat `BNR` dossier for an adopted federal o
 The open-data decision series starts in the XXII legislative period. For 2003, the reconstructed series contains `r coverage_2003$reconstructed` decisions against `r coverage_2003$published` in Parliament’s published tally. The historical comparison therefore uses January `r results$first_year` through December `r results$last_year`. The other five benchmark counts match Parliament’s published totals, including 140 decisions in 2024 and 108 in 2025. [The XXII-period tally](https://www.parlament.gv.at/dokument/archiv/01ParlTransparent07-06.pdf#page=14)
 
 The 2026 figures use data through `r format(snapshot$as_of, "%d %B %Y")`. The [Nationalrat work plan](https://www.parlament.gv.at/dokument/swbrett/80300/0010/Arbeitsplan_Nationalrat_September_2026_bis_Juli_2027.pdf#page=2) ended with the 11 December sitting. A later special sitting would fall outside this snapshot. When available, a linked successful third-reading date takes precedence. Otherwise I use the date in the decision heading or the Nationalrat stage, checking the dates against the sitting calendar. The records include multi-day sittings, and some historical dossiers use the filing date as the Nationalrat stage date. `r if (unmatched == 0L) "Every decision in the main sample matched a recorded sitting date in its legislative period." else str_c(number(unmatched), " decisions in the main sample have no matching sitting date. They contribute to monthly output and are excluded from sitting-day rates.")` [Parliament’s plenary dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/plenarsitzungen)
+
+## Can we see the same pattern with just `get_items()`?
+
+<details>
+<summary>Compare the short ParlAT query with the legislative decisions above</summary>
+
+For a quick look at the calendar, we can skip the individual dossiers. I combine the seven legislative periods, keep one row per `BNR` URL and count by the date in the list. A month without a decision still contributes a zero. The post reuses the saved list from the same query. Run this chunk in a fresh R session to fetch it directly.
+
+```{r}
+#| label: simple-bnr-counts
+#| echo: true
+library(tidyverse)
+library(lubridate)
+
+bnr_items <- if (exists("snapshot")) {
+  snapshot$items
+} else {
+  map(22:28, \(gp) ParlAT::get_items(
+    institution = "NR", legis_period = gp,
+    item = "BNR", type_doc = "BNR", echo = FALSE
+  )) |>
+    list_rbind() |>
+    filter(type_doc == "BNR")
+}
+
+bnr_months <- bnr_items |>
+  filter(between(date, ymd("2004-01-01"), ymd("2026-12-12"))) |>
+  distinct(item_url, .keep_all = TRUE) |>
+  count(year = year(date), month = month(date), name = "bnr") |>
+  complete(year = 2004:2026, month = 1:12, fill = list(bnr = 0L))
+
+bnr_summary <- bnr_months |>
+  filter(year < 2026) |>
+  summarise(average = mean(bnr), median = median(bnr), .by = month)
+```
+
+Here I put the two counts side by side for the same years and months. The horizontal lines in the boxes show medians, as in the main chart. The dots show the means calculated by ggplot2. I keep 2026 out of both historical summaries.
+
+```{r}
+#| label: fig-bnr-check
+#| fig-width: 8.6
+#| fig-height: 6.5
+#| fig-cap: "Monthly counts from the ParlAT list and from the legislative decisions used in the post. Each box covers 16 non-election years or six election years."
+#| fig-alt: "The two counts peak in July and December in non-election years. Both show a sharp autumn slowdown in election years. Counting all BNR records generally gives higher values."
+#| code-fold: true
+#| echo: true
+bnr_check <- bill_months |>
+  select(year, month, election_year, decisions) |>
+  left_join(bnr_months, by = join_by(year, month), relationship = "one-to-one")
+
+stopifnot(!anyNA(bnr_check$bnr), nrow(bnr_check) == nrow(bnr_months))
+bnr_history <- filter(bnr_check, year < 2026)
+
+bnr_history |>
+  pivot_longer(c(bnr, decisions), names_to = "series", values_to = "n") |>
+  mutate(group = if_else(election_year, "Election years", "Non-election years"),
+         group = factor(group, c("Non-election years", "Election years"))) |>
+  ggplot(aes(factor(month, 1:12, month.abb), n, colour = series)) +
+  geom_boxplot(width = .72, fill = NA, outlier.shape = 1, outlier.size = 1.4) +
+  stat_summary(fun = mean, geom = "point", position = position_dodge(.72),
+               size = 1.8, show.legend = FALSE) +
+  facet_wrap(vars(group), ncol = 1, axes = "all_x") +
+  scale_colour_manual(NULL, values = c(bnr = "#B34C22", decisions = "#214D70"),
+                      labels = c(bnr = "All BNR records", decisions = "Laws passed")) +
+  labs(title = "The same two peaks, different counts",
+       subtitle = "2004–2025. Solid dots show means, lines show medians and open circles show outliers.",
+       x = NULL, y = "Decisions per month",
+       caption = "Austrian Parliament via {ParlAT}  ·  Data as of 12 Dec 2026\nAnalysis by Roland Schmidt  |  @zoowalk.bsky.social  |  https://werk.statt.codes") +
+  seasonality_theme() +
+  theme(legend.position = "top", legend.justification = "left", legend.location = "plot",
+        legend.box.spacing = grid::unit(2, "pt"),
+        panel.grid.major.x = element_blank(), panel.grid.minor = element_blank(),
+        strip.text = element_text(hjust = 0, face = "bold"))
+```
+
+Both methods put July and December at the top. In July, the list averages `r rate(bnr_summary$average[bnr_summary$month == 7])` records against `r rate(summer$mean_decisions)` laws. In December the averages are `r rate(bnr_summary$average[bnr_summary$month == 12])` and `r rate(mean(profile_decembers$decisions))`, respectively. Across `r sample_years`, the short query counts **`r number(sum(bnr_history$bnr))` records** against **`r number(sum(bnr_history$decisions))` laws**. The counts agree in `r sum(bnr_history$bnr == bnr_history$decisions)` of `r nrow(bnr_history)` months.
+
+In December 2026 the list contains **`r bnr_check$bnr[bnr_check$year == 2026 & bnr_check$month == 12]` records**. The Nationalrat passed **`r december$decisions` laws**. The six other records concern international agreements, including an objection to a treaty accession. A separate issue is the date. For example, [148/BNR](https://www.parlament.gv.at/gegenstand/XXII/BNR/148) appears in the list on 2 February 2004, although the Nationalrat [voted on 29 January](https://www.parlament.gv.at/gegenstand/XXII/I/348). Only this one law changes month in the comparison.
+
+</details>
