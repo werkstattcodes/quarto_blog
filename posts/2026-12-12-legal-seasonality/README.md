@@ -4,10 +4,10 @@ This Quarto draft studies the timing of BNR decisions in Austria’s Nationalrat
 
 ## Reproduce the analysis
 
-From the post directory, run the analysis against the bundled, compact API snapshots. It writes the tidy tables and audit exports to `data/derived/`.
+All R code lives in `index.qmd`. The default render reads the four bundled snapshots in `data/raw/` offline. To regenerate the tidy tables and audit exports in `data/derived/`, run this from the repository root.
 
 ```sh
-Rscript R/run_analysis.R
+quarto render posts/2026-12-12-legal-seasonality/index.qmd -P export_tables:true
 ```
 
 From the blog repository root, start a local Quarto preview and open the URL printed in the terminal. Preview mode displays drafts.
@@ -18,21 +18,17 @@ quarto preview posts/2026-12-12-legal-seasonality/index.qmd
 
 Analysis requires R, tidyverse, dplyr 1.2.0 or later, and lubridate. The Quarto document also uses knitr, ragg and ggtext. Refreshing the source data additionally uses httr2 and ParlAT. The snapshot was retrieved with ParlAT 0.1.0 at commit [8a9f8fe](https://github.com/werkstattcodes/ParlAT/tree/8a9f8fec43bc50b183b639d20ee68a13d05cf1e7) and analysed with R 4.6.2. The RDS snapshot records the exact package revision and retrieval time.
 
-To refresh the snapshot, run the four retrieval scripts from the post directory. They query public Parliament data and can take several minutes. They keep resumable caches in `data/raw/`. Use an empty cache directory for a fresh pull of already downloaded records. Set `LEGAL_AS_OF` to an ISO date to advance the cutoff deliberately. The scripts cover XXII through XXVIII and should be updated when a new legislative period begins.
+To refresh the snapshots, enable the retrieval chunks below. They query Parliament and overwrite the bundled snapshots. Partial downloads resume from caches in `data/raw/`. Start with empty caches for a fresh pull. Set `LEGAL_AS_OF` to an ISO date to change the cutoff and `LEGAL_WORKERS` to 1–6 for concurrent detail requests. The queries cover XXII through XXVIII.
 
 ```sh
-Rscript R/retrieve_data.R
-Rscript R/retrieve_government_bills.R
-Rscript R/retrieve_evidence.R
-Rscript R/retrieve_sittings.R
-Rscript R/run_analysis.R
+quarto render posts/2026-12-12-legal-seasonality/index.qmd -P refresh:true -P export_tables:true
 ```
 
 ## Source records and unit
 
 - `ParlAT::get_items(institution = "NR", legis_period = gp, item = "RV")` supplies government bills. Count one unique dossier of type `Regierungsvorlage: Bundes(verfassungs)gesetz` on its receipt date, regardless of later adoption. The submission and decision series use different populations. The monthly counts include zeroes and use the same cutoff. [Example receipt record](https://www.parlament.gv.at/gegenstand/XXVIII/I/826)
 - `ParlAT::get_items(institution = "NR", legis_period = gp, item = "BNR", type_doc = "BNR")` retrieves candidate Nationalrat decisions by term. The Parliament documents coverage from XXII. The query returned no decision records for XXI. The broader `item = "BNR"` filter also returned other resolution types. Inspect `type_doc`, `item_url`, `date`, `subject`, `topics` and `keywords` before using them. [Parliament’s decision dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/beschluesse)
-- `ParlAT::get_item_details(url, votes = FALSE)` was used to inspect decision detail records. The retrieval script batches requests to the same official JSON endpoint and stores the decision description, stage dates and linked dossiers. The linked-document pass checks years with older metadata, records with conflicting dates, and every candidate whose initial classification is unresolved. It follows a committee report’s primary item where available. To use a linked third-reading date, the source must cite the exact BNR identifier and yield a unique successful third-reading date. [Parliament’s explanation of the Nationalrat stage](https://www.parlament.gv.at/verstehen/gesetzgebung/weg-eines-gesetzes/nationalrat)
+- `ParlAT::get_item_details(url, votes = FALSE)` was used to inspect decision detail records. The retrieval chunk batches requests to the same official JSON endpoint and stores the decision description, stage dates and linked dossiers. The linked-document pass checks years with older metadata, records with conflicting dates, and every candidate whose initial classification is unresolved. It follows a committee report’s primary item where available. To use a linked third-reading date, the source must cite the exact BNR identifier and yield a unique successful third-reading date. [Parliament’s explanation of the Nationalrat stage](https://www.parlament.gv.at/verstehen/gesetzgebung/weg-eines-gesetzes/nationalrat)
 - `ParlAT::get_plenary_meetings(institution = "NR", legis_period = gp, meeting_and_activities = "meetings")` supplies the term, sitting number, opening date, title, type and URL. It returns numbered regular, special and follow-on sittings, as well as occasional unnumbered archival supplements. The supplements are excluded. Explicit continuation dates in the sitting titles also count as occupied dates. [Parliament’s plenary dataset](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/plenarsitzungen)
 - `ParlAT::get_legis_periods(legis_period = 22:28)` supplies the term boundaries. Nationalrat election years come from the Interior Ministry. The calendar-year summary gives each year equal weight. The term summary uses all observed dates within each term. [Interior Ministry election archive](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html)
 
@@ -66,7 +62,7 @@ Core budget legislation is identified by federal-budget keywords or explicit fin
 
 ## Sitting duration and plenary speeches
 
-`get_plenary_meeting_details()` returns opening and closing times. Its `details_on = "speakers"` view supplies the speech status, type and duration. The retrieval script batches the same official JSON requests and retains clock fields and anonymous speech records keyed by sitting, agenda segment and contribution number. A finished speech can contribute to the count even if it has no usable duration. The median uses positive recorded times.
+`get_plenary_meeting_details()` returns opening and closing times. Its `details_on = "speakers"` view supplies the speech status, type and duration. The retrieval chunk batches the same official JSON requests and retains clock fields and anonymous speech records keyed by sitting, agenda segment and contribution number. A finished speech can contribute to the count even if it has no usable duration. The median uses positive recorded times.
 
 The extension covers regular and special Nationalrat sittings. The day-level calculation merges overlapping intervals, splits overnight sittings at local midnight and uses elapsed opening-to-closing hours. Those hours include breaks. Days with missing or unusable clocks for any eligible sitting are excluded from the time comparison. The clock span must be positive, at most 24 hours, and cover every sitting date named in the register. For example, the June 2025 budget sitting spans 16–18 June in the register while the opening and closing fields cover only 16–17 June. Its dates are excluded from the time comparison. [The June 2025 budget sitting](https://www.parlament.gv.at/gegenstand/XXVIII/NRSITZ/32) Speech contributions are grouped by the calendar month in which the numbered sitting opened. Speech counts include all completed entries in the debate register, including brief interventions and contributions by members of government.
 
