@@ -47,6 +47,8 @@ Does Austria’s Nationalrat regularly experience a legislative Christmas rush? 
 
 ![Bills passed in election and non-election years](index_files/figure-html/fig-adopted-bills-by-election-1.png){group="seasonality_results"}
 
+![Monthly bills passed in each election year](index_files/figure-html/fig-election-calendar-1.png){group="seasonality_results"}
+
 ![Government bills tabled each month](index_files/figure-html/fig-government-bills-1.png){group="seasonality_results"}
 
 ![Monthly counts by year](index_files/figure-html/fig-bill-tiles-1.png){group="seasonality_results"}
@@ -623,6 +625,91 @@ chart <- ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
   )
 
 save_figure(chart, "fig-adopted-bills-by-election-1.png", height = 8.4)
+```
+
+## When did voters go to the polls?
+
+In 2019 and 2024, Austrians voted on 29 September. In 2002, they voted almost two months later, on 24 November. Yet in 2002 the Nationalrat passed no bills in October, November or December. The quiet spell had already begun before the election.
+
+In 2006, the busiest month was May, when MPs passed 46 bills. They passed another 16 in July, then none from August through October. The election fell on 1 October.
+
+The panel headings show the [government in office on election day](https://www.bundeskanzleramt.gv.at/bundeskanzleramt/geschichte/regierungen-seit-1945). In 2019, Brigitte Bierlein’s non-partisan caretaker cabinet was in office. The red lines mark the [election dates published by the Ministry of the Interior](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html). Each bar covers a whole month, so a bar crossed by a line can include bills passed on either side of election day.
+
+```{r}
+#| label: fig-election-calendar
+#| fig-width: 9.2
+#| fig-height: 9
+#| fig-cap: "Monthly bills passed in the eight Nationalrat election years from 1997 to 2025, stacked by who introduced them. The red line marks election day in each panel."
+#| fig-alt: "Eight panels show bills passed by month and origin. Of the ten bills passed in September 2008, nine came from MPs and one from the government. Red lines mark election dates."
+#| code-summary: "Graph: monthly bills passed by origin and election date"
+# Nationalratswahlen, Austrian Ministry of the Interior (BMI).
+polls <- tribble(
+  ~election_date, ~government,
+  "1999-10-03",   "SPÖ / ÖVP",
+  "2002-11-24",   "ÖVP / FPÖ",
+  "2006-10-01",   "ÖVP / BZÖ",
+  "2008-09-28",   "SPÖ / ÖVP",
+  "2013-09-29",   "SPÖ / ÖVP",
+  "2017-10-15",   "SPÖ / ÖVP",
+  "2019-09-29",   "Bierlein (non-partisan)",
+  "2024-09-29",   "ÖVP / Die Grünen"
+) |>
+  mutate(
+    election_date = ymd(election_date),
+    year = year(election_date),
+    panel = str_c(year, "  ·  ", government),
+    # Months are centred on 1, 2, ..., 12. Place the line at the centre of the day.
+    x = month(election_date) - .5 + (day(election_date) - .5) / days_in_month(election_date),
+    label = str_c(day(election_date), " ", month(election_date, label = TRUE, locale = "C"))
+  )
+
+election_months <- monthly |>
+  mutate(year = year(period), month = month(period),
+         origin = factor(origin, levels = c("RV", "A", "BUA"))) |>
+  filter(year %in% election_years)
+stopifnot(setequal(election_months$year, polls$year))
+
+chart <- ggplot(election_months, aes(month, passed, fill = origin)) +
+  geom_col(width = .8, position = position_stack(reverse = TRUE)) +
+  scale_fill_manual(
+    name = NULL,
+    values = c(RV = "#294C69", A = "#40A99B", BUA = "#E8B34F"),
+    labels = c("Government bills (RV)", "MP initiatives (A)", "Committee initiatives (BUA)")
+  ) +
+  geom_vline(data = polls, aes(xintercept = x), colour = "#D43819", linewidth = .65) +
+  geom_text(
+    data = polls, aes(x = x, y = 57, label = label), inherit.aes = FALSE,
+    hjust = 1.15, colour = "#B62E14", size = 3.2, fontface = "bold"
+  ) +
+  facet_wrap(
+    vars(year), ncol = 2, axes = "all_x",
+    labeller = labeller(year = set_names(polls$panel, polls$year))
+  ) +
+  scale_x_continuous(
+    breaks = 1:12, labels = lubridate::month(1:12, label = TRUE, locale = "C"),
+    limits = c(.5, 12.5), expand = expansion(0)
+  ) +
+  scale_y_continuous(breaks = seq(0, 60, 20), expand = expansion(mult = c(0, .06))) +
+  labs(
+    title = "When does the Nationalrat pass bills in election years?",
+    subtitle = "The red line marks election day. Panel headings show the government in office that day.",
+    x = NULL, y = "Bills passed per month",
+    caption = str_c(
+      "Successful third readings of government, MP and committee bills.\nElection dates from Austria’s Interior Ministry. Governments from the Federal Chancellery.",
+      caption_base(), sep = "\n"
+    )
+  ) +
+  theme_seasonality() +
+  theme(
+    legend.position = "top",
+    legend.justification = "left",
+    legend.location = "plot",
+    strip.text = element_text(hjust = 0, face = "bold", colour = "#172A3C"),
+    axis.text.x = element_text(size = 8.5),
+    panel.spacing = grid::unit(1.2, "lines")
+  )
+
+save_figure(chart, "fig-election-calendar-1.png", height = 9, width = 9.2)
 ```
 
 # When does the government submit its bills?
