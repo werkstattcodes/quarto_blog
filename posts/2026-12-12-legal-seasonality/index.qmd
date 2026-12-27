@@ -296,7 +296,7 @@ Look at the red circles in the December column. They mark the eight [Nationalrat
 #| fig-width: 8.6
 #| fig-height: 5.4
 #| fig-cap: "Each circle shows the monthly count of federal bills passed in third reading. The label marks the year with the highest count."
-#| fig-alt: "Red circles mark election years. December counts are generally lower in election years. Gold diamonds show 2026."
+#| fig-alt: "Red circles mark election years. December counts are generally lower in election years. Yellow circles show 2026."
 #| code-summary: "Graph: monthly bills passed"
 decision_points <- comparison |>
   mutate(value = decisions) |>
@@ -344,9 +344,9 @@ ggplot(filter(decision_points, year < 2026), aes(month, value, group = month)) +
     data = maxima, aes(x = x, y = value + gap, label = year),
     colour = "#18334B", size = 3.2, fontface = "bold"
   ) +
-  scale_colour_manual(NULL, values = c("#294C69", "#D43819", "#172A3C")) +
-  scale_shape_manual(NULL, values = c(16, 16, 23)) +
-  scale_size_manual(NULL, values = c(1.6, 2, 3.6)) +
+  scale_colour_manual(NULL, values = c("#294C69", "#D43819", "#F5C400")) +
+  scale_shape_manual(NULL, values = c(16, 16, 16)) +
+  scale_size_manual(NULL, values = c(1.6, 2, 2)) +
   scale_fill_manual(
     values = c("June–July" = "#247974", "November–December" = "#9A452C",
                "Other months" = "#71869B"),
@@ -551,7 +551,7 @@ A ministry can draft a proposal (*Ministerialentwurf*). It enters the submission
 #| fig-width: 8.6
 #| fig-height: 5.4
 #| fig-cap: "Government bills (RV, Regierungsvorlagen) by month of receipt in the Nationalrat, regardless of whether they later passed. Years mark monthly maxima."
-#| fig-alt: "Government submissions generally peak in June and November. The red election-year circles sit near zero in November. The gold diamond for November 2026 marks 27 bills."
+#| fig-alt: "Government submissions generally peak in June and November. The red election-year circles sit near zero in November. The yellow circle for November 2026 marks 27 bills."
 #| code-summary: "Graph: government bills by month of receipt"
 bill_points <- comparison |>
   mutate(value = submitted) |>
@@ -599,9 +599,9 @@ ggplot(filter(bill_points, year < 2026), aes(month, value, group = month)) +
     data = maxima, aes(x = x, y = value + gap, label = year),
     colour = "#18334B", size = 3.2, fontface = "bold"
   ) +
-  scale_colour_manual(NULL, values = c("#294C69", "#D43819", "#172A3C")) +
-  scale_shape_manual(NULL, values = c(16, 16, 23)) +
-  scale_size_manual(NULL, values = c(1.6, 2, 3.6)) +
+  scale_colour_manual(NULL, values = c("#294C69", "#D43819", "#F5C400")) +
+  scale_shape_manual(NULL, values = c(16, 16, 16)) +
+  scale_size_manual(NULL, values = c(1.6, 2, 2)) +
   scale_fill_manual(
     values = c("June–July" = "#247974", "November–December" = "#9A452C",
                "Other months" = "#71869B"),
@@ -897,8 +897,8 @@ december_2026 <- filter(simple_sittings, year == 2026, month == 12)
 ```{r}
 #| label: fig-sitting-speeches
 #| fig-height: 6.7
-#| fig-cap: "Sitting duration, speech length and speech frequency by month. Each circle represents one year from 1997 to 2025. Red circles mark Nationalrat election years. Gold diamonds show each month of 2026 with a sitting. The Nationalrat did not sit in August 2026."
-#| fig-alt: "Three panels show monthly boxplots of year-level sitting hours, speech duration and speech counts. Red circles mark election years. Gold diamonds for eleven months show the 2026 values against the 1997–2025 distributions."
+#| fig-cap: "Sitting duration, speech length and speech frequency by month. The boxes cover 1997 to 2025. Red circles mark Nationalrat election years. Yellow circles show each month of 2026 with a sitting. The Nationalrat did not sit in August 2026."
+#| fig-alt: "Three panels show monthly boxplots of year-level sitting hours, speech duration and speech counts. Red circles mark election years. Yellow circles for eleven months show the 2026 values against the 1997–2025 distributions."
 #| code-summary: "Graph: sitting hours, speech duration and contributions per sitting"
 measures <- c(
   median_hours = "Median hours per sitting day",
@@ -953,9 +953,9 @@ ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
     data = points, aes(x = x, colour = year_type, shape = year_type, size = year_type),
     fill = "#FFD044", stroke = .65, na.rm = TRUE
   ) +
-  scale_colour_manual(NULL, values = c("#294C69", "#D43819", "#172A3C")) +
-  scale_shape_manual(NULL, values = c(16, 16, 23)) +
-  scale_size_manual(NULL, values = c(1.6, 2, 3.6)) +
+  scale_colour_manual(NULL, values = c("#294C69", "#D43819", "#F5C400")) +
+  scale_shape_manual(NULL, values = c(16, 16, 16)) +
+  scale_size_manual(NULL, values = c(1.6, 2, 2)) +
   scale_fill_manual(
     values = c("June–July" = "#247974", "November–December" = "#9A452C",
                "Other months" = "#71869B"),
