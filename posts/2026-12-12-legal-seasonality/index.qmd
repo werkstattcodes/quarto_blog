@@ -62,9 +62,22 @@ Does Austria’s Nationalrat regularly experience a legislative Christmas rush? 
 #| code-summary: "Load packages and set the cutoff date"
 library(ParlAT)
 library(tidyverse)
-library(lubridate)
 
-as_of <- today(tzone = "Europe/Vienna")
+date_cut_off <- ymd("2026-12-23")
+```
+
+```{r}
+#| label: post-paths
+#| include: false
+wd_post <- here::here("posts", "2026-12-12-legal-seasonality")
+dir.create(here::here(wd_post, "data"), showWarnings = FALSE)
+dir.create(here::here(wd_post, "figure"), showWarnings = FALSE)
+
+save_figure <- function(plot, filename, height, width = 8.6) {
+  ggsave(here::here(wd_post, "figure", filename), plot = plot,
+         width = width, height = height, dpi = 180)
+  plot
+}
 ```
 
 ```{r}
@@ -126,43 +139,135 @@ The [government bill list](https://www.parlament.gv.at/recherchieren/open-data/d
 
 ```{r}
 #| label: initiatives
+#| eval: false
 #| code-summary: "Get government, MP and committee bills since the XX legislative period"
 government <- get_items(institution = "NR", legis_period = 20:28,
-                        item = "RV", type_doc = "RV", echo = FALSE)
+                        item = "RV", type_doc = "RV", echo = TRUE)
+                        
 parliamentary <- get_items(institution = "NR", legis_period = 20:28,
-                           item = "ANTR", type_doc = c("A", "BUA"), echo = FALSE)
+                           item = "ANTR", type_doc = c("A", "BUA"), echo = TRUE)
 
 bills <- bind_rows(government, parliamentary) |>
-  filter(date <= as_of) |>
-  transmute(item_url, legis_period, origin = type_doc, title = subject,
-            date_tabled = date) |>
+  filter(date <= date_cut_off) |>
+  select(item_url, legis_period, origin = type_doc, title = subject,
+         date_tabled = date) |>
   distinct(item_url, .keep_all = TRUE)
 ```
+
+```{r}
+#| label: save-bills
+#| include: false
+nanoparquet::write_parquet(bills, here::here(wd_post, "data", "bills.parquet"))
+```
+
+```{r}
+#| label: load-bills
+#| include: false
+bills <- nanoparquet::read_parquet(here::here(wd_post, "data", "bills.parquet"))
+```
+
 
 ## When did the Nationalrat pass it?
 
 I follow the approach in [Parliament’s analysis of legislative initiatives](https://www.parlament.gv.at/recherchieren/open-data/showcases/Welche-Gesetzesinitiativen-sind-erfolgreich). I count a bill as passed when the Nationalrat adopts it in third reading. This excludes other parliamentary decisions, such as the approval of international treaties.
 
-For each initiative, I use `get_item_details()` to retrieve its procedural history. I then unnest the stages and look for the entry recording a successful third reading. Retrieving thousands of individual histories takes most of the time in this analysis.
+For each initiative, I use `get_item_details()` to retrieve its procedural history. I request two histories at a time and save successful responses after each batch of 100 URLs. On the next run I can reuse those histories and retry any failures. I then look for the entry recording a successful third reading.
+
+```{r}
+#| label: get-stages
+#| code-summary: "Define how to retrieve stages and retry failed requests"
+get_stages <- function(url) {
+  stages <- ParlAT::get_item_details(url, stages = TRUE, votes = FALSE) |>
+    purrr::pluck("stages", 1)
+
+  # Reserve NULL for errors after all retries.
+  if (is.null(stages) || NROW(stages) == 0) {
+    return(tibble::tibble(stage_date = character(), stage_name = character()))
+  }
+  dplyr::select(stages, stage_date, stage_name)
+}
+
+get_stages_parallel <- purrr::in_parallel(
+  function(url) {
+    fetch <- purrr::possibly(purrr::insistently(get_stages), otherwise = NULL)
+    fetch(url)
+  },
+  get_stages = get_stages
+)
+```
+
+```{r}
+#| label: cache-stages
+#| include: false
+cache_dir <- here::here(wd_post, "data", "cache")
+dir.create(cache_dir, showWarnings = FALSE)
+cache_file <- here::here(cache_dir, "stages.rds")
+refresh_current <- FALSE
+
+save_checkpoint <- function(cache_stages, path) {
+  tmp <- tempfile(tmpdir = dirname(path))
+  on.exit(unlink(tmp))
+  saveRDS(cache_stages, tmp, compress = FALSE)
+  if (!file.rename(tmp, path)) stop("Could not replace ", path)
+}
+
+retrieve_stages <- function(bills, cache_file, refresh_current = FALSE, batch_size = 100L) {
+  cache_stages <- if (file.exists(cache_file)) readRDS(cache_file) else list()
+  if (refresh_current) {
+    current <- bills$item_url[bills$legis_period == "XXVIII"]
+    cache_stages <- cache_stages[!names(cache_stages) %in% current]
+  }
+
+  missing_urls <- setdiff(bills$item_url, names(cache_stages))
+  if (!length(missing_urls)) return(cache_stages)
+
+  batches <- split(missing_urls, ceiling(seq_along(missing_urls) / batch_size))
+  with(mirai::daemons(4, .compute = "bill-stages"), {
+    for (i in seq_along(batches)) {
+      message("Stage batch ", i, " of ", length(batches))
+      results <- map(set_names(batches[[i]]), get_stages_parallel, .progress = TRUE)
+      # Keep empty tables, but retry failed URLs on the next run.
+      cache_stages <- c(cache_stages, compact(results))
+      save_checkpoint(cache_stages, cache_file)
+    }
+    cache_stages
+  })
+}
+
+cache_stages <- retrieve_stages(bills, cache_file, refresh_current)
+
+bill_stages <- bills |>
+  mutate(
+    stages = unname(cache_stages[item_url]),
+    stage_status = map_chr(stages, function(x) {
+      if (is.null(x)) return("error")
+      if (nrow(x) == 0) return("no stages")
+      "ok"
+    })
+  ) |>
+  unnest(stages, keep_empty = TRUE,
+         ptype = list(stages = tibble(stage_date = character(), stage_name = character())))
+
+nanoparquet::write_parquet(bill_stages, here::here(wd_post, "data", "bill_stages.parquet"))
+```
+
+```{r}
+#| label: load-stages
+#| code-summary: "Load the stages and check retrieval status by initiative"
+bill_stages <- nanoparquet::read_parquet(here::here(wd_post, "data", "bill_stages.parquet"))
+stage_summary <- bill_stages |> distinct(item_url, stage_status)
+stage_summary |> count(stage_status)
+```
 
 ```{r}
 #| label: third-readings
-#| code-summary: "Unnest the stages and join the passage date back to each bill"
-get_stages <- function(url) {
-  details <- get_item_details(url, stages = TRUE, votes = FALSE)
-  details$stages[[1]] |> select(stage_date, stage_name)
-}
-
-bill_stages <- bills |>
-  mutate(stages = map(item_url, insistently(get_stages), .progress = TRUE)) |>
-  unnest(stages, keep_empty = TRUE)
-
+#| code-summary: "Find successful third readings and join the passage date back to each bill"
 third_readings <- bill_stages |>
   filter(str_detect(
     str_squish(stage_name),
     fixed("Gesetzesvorschlag in dritter Lesung angenommen")
   )) |>
-  transmute(item_url, date_passed = dmy(stage_date)) |>
+  mutate(item_url, date_passed = dmy(stage_date), .keep = "none") |>
   distinct() |>
   # Parliament records the vote on 12 December, before referral to the Bundesrat.
   mutate(
@@ -173,9 +278,10 @@ third_readings <- bill_stages |>
       date_passed
     )
   ) |>
-  filter(date_passed <= as_of)
+  filter(date_passed <= date_cut_off)
 
 legislation <- bills |>
+  left_join(stage_summary, by = "item_url", relationship = "one-to-one") |>
   left_join(third_readings, by = "item_url", relationship = "one-to-one") |>
   mutate(
     days_to_pass = if_else(
@@ -188,7 +294,7 @@ legislation <- bills |>
 passed <- legislation |> filter(!is.na(date_passed))
 ```
 
-A blank passage date means I found no successful third reading. The proposal could still be pending, or it could have been withdrawn or defeated. The date I use for passage is the Nationalrat’s vote. Promulgation can come later.
+A blank passage date means I found no successful third reading. For **`r sum(stage_summary$stage_status == "error")`** initiatives, retrieval failed after retries. For **`r sum(stage_summary$stage_status == "no stages")`** others, Parliament returned no stage information. Where stages are available, the proposal could still be pending, or it could have been withdrawn or defeated. The date I use for passage is the Nationalrat’s vote. Promulgation can come later.
 
 ```{r}
 #| label: by-origin
@@ -221,7 +327,7 @@ meetings <- get_plenary_meetings(
   legis_period = 20:28,
   meeting_and_activities = "meetings"
 ) |>
-  filter(!is.na(meeting_number), date <= as_of)
+  filter(!is.na(meeting_number), date <= date_cut_off)
 last_sitting <- max(meetings$date)
 
 monthly <- legislation |>
@@ -235,7 +341,7 @@ monthly <- legislation |>
   complete(
     origin,
     event,
-    period = seq(ymd("1996-01-01"), floor_date(as_of, "month"), by = "month"),
+    period = seq(ymd("1996-01-01"), floor_date(date_cut_off, "month"), by = "month"),
     fill = list(n = 0L)
   ) |>
   pivot_wider(names_from = event, values_from = n) |>
@@ -276,7 +382,7 @@ stopifnot(
 #| code-summary: "Set the shared source, dates and author credit"
 caption_base <- function(coverage = str_c(
   "Last sitting ", format(last_sitting, "%d %b %Y"),
-  "  ·  Data as of ", format(as_of, "%d %b %Y")
+  "  ·  Data as of ", format(date_cut_off, "%d %b %Y")
 )) {
   str_c(
     "Austrian Parliament via {ParlAT}  ·  ", coverage, "\n",
@@ -327,7 +433,7 @@ maxima <- decision_points |>
   slice_max(value, by = month, with_ties = FALSE)
 gap <- max(decision_points$value) * .06
 
-ggplot(filter(decision_points, year < 2026), aes(month, value, group = month)) +
+chart <- ggplot(filter(decision_points, year < 2026), aes(month, value, group = month)) +
   geom_boxplot(
     aes(fill = rush_period), width = .56, alpha = .35, linewidth = .45,
     outlier.shape = NA, na.rm = TRUE
@@ -370,6 +476,8 @@ ggplot(filter(decision_points, year < 2026), aes(month, value, group = month)) +
     caption_base(),
     sep = "\n"
   ))
+
+save_figure(chart, "fig-adopted-bills-1.png", height = 5.4)
 ```
 
 ## What changes in an election year?
@@ -433,7 +541,7 @@ maxima <- points |>
          (!election_year & month %in% c(7, 9:12)))
 gap <- max(points$value) * .06
 
-ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
+chart <- ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
   # Without the facet variable, the grey points appear in both panels.
   geom_point(
     data = select(points, -election_group), aes(x = x),
@@ -518,6 +626,8 @@ ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
       " in non-election years."
     )
   )
+
+save_figure(chart, "fig-adopted-bills-by-election-1.png", height = 8.4)
 ```
 
 # When does the government submit its bills?
@@ -532,7 +642,7 @@ november <- history |>
   summarise(bills = median(submitted), .by = election_year)
 ```
 
-The Nationalrat received **`r bill_months$submitted[bill_months$year == 2026 & bill_months$month == 11]` government bills in November** and **`r bill_months$submitted[bill_months$year == 2026 & bill_months$month == 12]` in December 2026 through `r format(as_of, "%d %B")`**. The pharmacy bill is one of those November arrivals, even though it was part of December’s legislative workload.
+The Nationalrat received **`r bill_months$submitted[bill_months$year == 2026 & bill_months$month == 11]` government bills in November** and **`r bill_months$submitted[bill_months$year == 2026 & bill_months$month == 12]` in December 2026 through `r format(date_cut_off, "%d %B")`**. The pharmacy bill is one of those November arrivals, even though it was part of December’s legislative workload.
 
 | Measure | [Bills passed](#fig-adopted-bills-by-election) | [Government bills submitted](#fig-government-bills) |
 |:---|:---|:---|
@@ -582,7 +692,7 @@ maxima <- bill_points |>
   slice_max(value, by = month, with_ties = FALSE)
 gap <- max(bill_points$value) * .06
 
-ggplot(filter(bill_points, year < 2026), aes(month, value, group = month)) +
+chart <- ggplot(filter(bill_points, year < 2026), aes(month, value, group = month)) +
   geom_boxplot(
     aes(fill = rush_period), width = .56, alpha = .35, linewidth = .45,
     outlier.shape = NA, na.rm = TRUE
@@ -622,14 +732,16 @@ ggplot(filter(bill_points, year < 2026), aes(month, value, group = month)) +
   labs(caption = str_c(
     "Government bills (RV, Regierungsvorlagen) by date of receipt in the Nationalrat, regardless of outcome.",
     "Years mark monthly maxima.",
-    caption_base(str_c("Bills received through ", format(as_of, "%d %b %Y"))),
+    caption_base(str_c("Bills received through ", format(date_cut_off, "%d %b %Y"))),
     sep = "\n"
   ))
+
+save_figure(chart, "fig-government-bills-1.png", height = 5.4)
 ```
 
 The election-year difference is already visible in November. The government submitted a median of **`r november$bills[november$election_year]` bill** in November of an election year, compared with **`r november$bills[!november$election_year]` bills** in other Novembers.
 
-Compare June’s submissions with July’s votes, then November’s submissions with December’s votes. The peaks are a month apart. It would be tempting to conclude that a typical bill takes a month to pass. But the two columns cover different groups of bills. To measure processing time, we need to follow each bill individually. The 2026 figures run through `r format(as_of, "%d %B")`.
+Compare June’s submissions with July’s votes, then November’s submissions with December’s votes. The peaks are a month apart. It would be tempting to conclude that a typical bill takes a month to pass. But the two columns cover different groups of bills. To measure processing time, we need to follow each bill individually. The 2026 figures run through `r format(date_cut_off, "%d %B")`.
 
 ```{r}
 #| label: tbl-seasonal-peaks
@@ -681,7 +793,7 @@ tiles <- bill_months |>
     row = fct_rev(fct_inorder(row))
   )
 
-ggplot(tiles, aes(month, row, fill = decisions)) +
+chart <- ggplot(tiles, aes(month, row, fill = decisions)) +
   geom_tile(colour = "white", linewidth = .45) +
   geom_tile(
     data = filter(tiles, year == 2026, month == 12),
@@ -714,6 +826,8 @@ ggplot(tiles, aes(month, row, fill = decisions)) +
   theme_seasonality() +
   theme(panel.grid = element_blank()) +
   labs(caption = caption_base())
+
+save_figure(chart, "fig-bill-tiles-1.png", height = 10.5)
 ```
 
 # More sitting days or busier sitting days?
@@ -944,7 +1058,7 @@ points <- simple_sittings |>
     .by = c(month, year_type, value, any_of("measure"))
   )
 
-ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
+chart <- ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
   geom_boxplot(
     aes(fill = rush_period), width = .56, alpha = .35, linewidth = .45,
     outlier.shape = NA, na.rm = TRUE
@@ -976,6 +1090,8 @@ ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
     caption_base(),
     sep = "\n"
   ))
+
+save_figure(chart, "fig-sitting-speeches-1.png", height = 6.7, width = 7.5)
 ```
 
 Look first at the top and bottom panels. In July and December, sitting days tend to last longer and sittings tend to include more contributions. In the middle panel, the difference is smaller. A typical contribution in those two months lasts about four minutes, slightly less than in most other months.
