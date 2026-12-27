@@ -627,21 +627,34 @@ chart <- ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
 save_figure(chart, "fig-adopted-bills-by-election-1.png", height = 8.4)
 ```
 
-## When did voters go to the polls?
+## Does it matter how early the election comes?
 
-In 2019 and 2024, Austrians voted on 29 September. In 2002, they voted almost two months later, on 24 November. Yet in 2002 the Nationalrat passed no bills in October, November or December. The quiet spell had already begun before the election.
+Only two of these eight elections followed a [full parliamentary term](https://www.parlament.gv.at/verstehen/demokratie-wahlen/parlament-wahlen/wahlen-nr), in 2013 and 2024. The other six followed a vote to end the term early. But how early?
 
-In 2006, the busiest month was May, when MPs passed 46 bills. They passed another 16 in July, then none from August through October. The election fell on 1 October.
+Take 2006 and 2008. In 2006, all four parliamentary parties agreed to [bring the election forward by eight weeks](https://www.parlament.gv.at/aktuelles/pk/jahr_2006/pk0694) from the last possible polling date. In 2008, the Nationalrat voted in July to shorten the term and voters went to the polls that September, although the next election [wasn’t due until autumn 2010](https://www.parlament.gv.at/dokument/XXIII/A/841/fnameorig_115366.html).
 
-The panel headings show the [government in office on election day](https://www.bundeskanzleramt.gv.at/bundeskanzleramt/geschichte/regierungen-seit-1945). In 2019, Brigitte Bierlein’s non-partisan caretaker cabinet was in office. The red lines mark the [election dates published by the Ministry of the Interior](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html). Each bar covers a whole month, so a bar crossed by a line can include bills passed on either side of election day.
+I call an election **regular** if the outgoing Nationalrat served a full term. For shortened terms, I use **snap** if election day fell at least six months before the term would normally have ended and **near-regular** otherwise. Six months is my own cut-off. It measures how early the election came. It tells us little about how much warning voters had.[^term-length]
+
+[^term-length]: I count four years from the first sitting of the outgoing Nationalrat through term XXIII and five years from term XXIV onwards. I identify the vote to end a term early by looking for a successful third reading of the relevant bill. The Nationalrat can still pass legislation after that vote.
+
+The dashed line marks that parliamentary vote. The red line marks [election day](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html). Each bar covers a whole month, so it can include bills passed on either side of a line. The headings show the [government in office on election day](https://www.bundeskanzleramt.gv.at/bundeskanzleramt/geschichte/regierungen-seit-1945), including Brigitte Bierlein’s non-partisan caretaker cabinet in 2019.
 
 ```{r}
 #| label: fig-election-calendar
 #| fig-width: 9.2
 #| fig-height: 9
-#| fig-cap: "Monthly bills passed in the eight Nationalrat election years from 1997 to 2025, stacked by who introduced them. The red line marks election day in each panel."
-#| fig-alt: "Eight panels show bills passed by month and origin. Of the ten bills passed in September 2008, nine came from MPs and one from the government. Red lines mark election dates."
+#| fig-cap: "Monthly bills passed in the eight Nationalrat election years from 1997 to 2025, stacked by who introduced them. Headings classify election timing. Dashed lines mark votes to end the term early and red lines mark elections."
+#| fig-alt: "Four snap, two near-regular and two regular elections are shown by year. Of the ten bills passed in September 2008, nine came from MPs and one from the government. Red lines mark election dates."
 #| code-summary: "Graph: monthly bills passed by origin and election date"
+dissolutions <- passed |>
+  filter(str_detect(title, regex("vorzeitig.*beend", ignore_case = TRUE))) |>
+  transmute(legis_period_rom = legis_period, vote = date_passed)
+
+terms <- periods |>
+  filter(!is.na(date_end)) |>
+  mutate(full_end = date_start %m+% years(if_else(as.integer(legis_period) < 24, 4L, 5L))) |>
+  left_join(dissolutions, by = "legis_period_rom", relationship = "one-to-one")
+
 # Nationalratswahlen, Austrian Ministry of the Interior (BMI).
 polls <- tribble(
   ~election_date, ~government,
@@ -654,13 +667,30 @@ polls <- tribble(
   "2019-09-29",   "Bierlein (non-partisan)",
   "2024-09-29",   "ÖVP / Die Grünen"
 ) |>
+  mutate(election_date = ymd(election_date)) |>
+  inner_join(terms, by = join_by(between(election_date, date_start, date_end)),
+             relationship = "one-to-one") |>
   mutate(
-    election_date = ymd(election_date),
     year = year(election_date),
-    panel = str_c(year, "  ·  ", government),
-    # Months are centred on 1, 2, ..., 12. Place the line at the centre of the day.
-    x = month(election_date) - .5 + (day(election_date) - .5) / days_in_month(election_date),
-    label = str_c(day(election_date), " ", month(election_date, label = TRUE, locale = "C"))
+    timing = case_when(
+      is.na(vote) ~ "Regular",
+      election_date <= full_end %m-% months(6) ~ "Snap",
+      TRUE ~ "Near-regular"
+    ),
+    panel = str_c(year, "  ·  ", government, "  ·  ", timing)
+  )
+
+# Check against Parliament’s list of completed full terms in this period.
+stopifnot(setequal(polls$year[is.na(polls$vote)], c(2013, 2024)),
+          all(polls$vote < polls$election_date, na.rm = TRUE))
+
+markers <- polls |>
+  select(year, election_date, vote) |>
+  pivot_longer(-year, names_to = "event", values_to = "date", values_drop_na = TRUE) |>
+  mutate(
+    # Centre each line on the day within its month.
+    x = month(date) - .5 + (day(date) - .5) / days_in_month(date),
+    label = str_c(day(date), " ", month(date, label = TRUE, locale = "C"))
   )
 
 election_months <- monthly |>
@@ -676,11 +706,15 @@ chart <- ggplot(election_months, aes(month, passed, fill = origin)) +
     values = c(RV = "#294C69", A = "#40A99B", BUA = "#E8B34F"),
     labels = c("Government bills (RV)", "MP initiatives (A)", "Committee initiatives (BUA)")
   ) +
-  geom_vline(data = polls, aes(xintercept = x), colour = "#D43819", linewidth = .65) +
-  geom_text(
-    data = polls, aes(x = x, y = 57, label = label), inherit.aes = FALSE,
-    hjust = 1.15, colour = "#B62E14", size = 3.2, fontface = "bold"
+  geom_vline(
+    data = markers, aes(xintercept = x, colour = event, linetype = event), linewidth = .65
   ) +
+  geom_text(
+    data = markers, aes(x = x, y = 63, label = label, colour = event),
+    inherit.aes = FALSE, hjust = 1.15, size = 3, fontface = "bold"
+  ) +
+  scale_colour_manual(values = c(vote = "#56616D", election_date = "#C63116"), guide = "none") +
+  scale_linetype_manual(values = c(vote = "dashed", election_date = "solid"), guide = "none") +
   facet_wrap(
     vars(year), ncol = 2, axes = "all_x",
     labeller = labeller(year = set_names(polls$panel, polls$year))
@@ -692,10 +726,10 @@ chart <- ggplot(election_months, aes(month, passed, fill = origin)) +
   scale_y_continuous(breaks = seq(0, 60, 20), expand = expansion(mult = c(0, .06))) +
   labs(
     title = "When does the Nationalrat pass bills in election years?",
-    subtitle = "The red line marks election day. Panel headings show the government in office that day.",
+    subtitle = "Dashed grey lines mark votes to end the term early. Red lines mark election day.",
     x = NULL, y = "Bills passed per month",
     caption = str_c(
-      "Successful third readings of government, MP and committee bills.\nElection dates from Austria’s Interior Ministry. Governments from the Federal Chancellery.",
+      "Snap elections took place at least six months before the full term was due to end.\nElection dates from Austria’s Interior Ministry. Governments on election day from the Federal Chancellery.",
       caption_base(), sep = "\n"
     )
   ) +
@@ -711,6 +745,8 @@ chart <- ggplot(election_months, aes(month, passed, fill = origin)) +
 
 save_figure(chart, "fig-election-calendar-1.png", height = 9, width = 9.2)
 ```
+
+In 2002, MPs passed no bills in October, November or December. In 2008 they passed ten in September alone, nine of them introduced by MPs. Both were snap elections. And the unusually early peak in May 2006, when 46 bills passed, came well before the vote to shorten the term. With just eight elections, I’d hesitate to read a general rule into any of these patterns.
 
 # When does the government submit its bills?
 
