@@ -37,15 +37,9 @@ knitr:
 
 ![Government bills tabled each month](index_files/figure-html/fig-government-bills-1.png){group="seasonality_results"}
 
-![Average share of the year’s bills each month](index_files/figure-html/fig-cycle-1.png){group="seasonality_results"}
-
 ![Monthly counts by year](index_files/figure-html/fig-bill-tiles-1.png){group="seasonality_results"}
 
-![Sitting days and bills passed per sitting day](index_files/figure-html/fig-sittings-1.png){group="seasonality_results"}
-
 ![Sitting hours, speech length and number of contributions](index_files/figure-html/fig-sitting-speeches-1.png){group="seasonality_results"}
-
-![Summer and year-end shares by legislative period](index_files/figure-html/fig-legislative-periods-1.png){group="seasonality_results"}
 :::
 ::::
 
@@ -207,7 +201,7 @@ Two older records need care. For [XX/I/367](https://www.parlament.gv.at/gegensta
 
 # When does the Nationalrat pass bills?
 
-I count submissions by the date tabled and successful bills by their third-reading date. For a fair comparison, a month in which no bill passed has to contribute a zero. Term XX began partway through January 1996. I show 1996 in the heatmap and the term comparison and use 1997–2025 for the historical boxes.
+I count submissions by the date tabled and successful bills by their third-reading date. For a fair comparison, a month in which no bill passed has to contribute a zero. Term XX began partway through January 1996. I show 1996 in the heatmap and use 1997–2025 for the historical boxes.
 
 ```{r}
 #| label: monthly-counts
@@ -662,40 +656,6 @@ How much of a year’s parliamentary business fits into those three December day
 
 Across 1997–2025, the Nationalrat passed `r scales::number(sum(history$decisions), accuracy = 1, big.mark = ",")` bills in this dataset. In the average year, June and July together accounted for **`r scales::percent(sum(profile$mean_share[profile$month %in% 6:7]), accuracy = 0.1)`** of bills passed, and November and December for **`r scales::percent(sum(profile$mean_share[profile$month %in% 11:12]), accuracy = 0.1)`**. I first calculate each month’s share of its own year’s output, then average the shares so that busy years carry the same weight as quieter ones.
 
-```{r}
-#| label: fig-cycle
-#| fig-height: 4
-#| fig-cap: "The annual legislative cycle. Each complete calendar year has equal weight."
-#| fig-alt: "Monthly bars show mean shares of yearly bills. Gold diamonds show 2026, with the highest share in December."
-#| code-summary: "Graph: average share of bills passed by month"
-ggplot(profile, aes(month, mean_share, fill = rush_period)) +
-  geom_col(width = 0.73) +
-  geom_point(
-    data = current, aes(month, share_observed), inherit.aes = FALSE,
-    shape = 23, fill = "#FFD044", colour = "#172A3C", size = 3.8, stroke = .8
-  ) +
-  scale_x_continuous(
-    breaks = 1:12,
-    labels = lubridate::month(1:12, label = TRUE, locale = "C")
-  ) +
-  scale_y_continuous(
-    labels = scales::label_percent(accuracy = 1),
-    expand = expansion(mult = c(.065, .08))
-  ) +
-  scale_fill_manual(
-    values = c("June–July" = "#247974", "November–December" = "#9A452C",
-               "Other months" = "#71869B"),
-    guide = "none"
-  ) +
-  labs(x = NULL, y = "Share of bills passed in the year") +
-  theme_seasonality() +
-  labs(caption = str_c(
-    "Bars show 1997–2025. Gold diamonds show 2026.",
-    caption_base(),
-    sep = "\n"
-  ))
-```
-
 How consistently do July and December stand out? Each row below shows a year of bills passed, including months with none.
 
 ```{r}
@@ -797,12 +757,9 @@ current <- filter(bill_months, year == 2026)
 december <- filter(current, month == 12)
 profile <- history |>
   summarise(
-    mean_share = mean(share_observed),
     mean_sitting_days = mean(sitting_days),
     per_sitting_day = sum(decisions) / sum(sitting_days),
-    decisions = sum(decisions),
-    sitting_days = sum(sitting_days),
-    .by = c(month, rush_period)
+    .by = month
   )
 other_months <- filter(history, month != 12)
 other_rate <- sum(other_months$decisions) / sum(other_months$sitting_days)
@@ -811,82 +768,6 @@ other_rate <- sum(other_months$decisions) / sum(other_months$sitting_days)
 The Nationalrat sat on **`r december$sitting_days` days** in December 2026, close to the historical December average of `r scales::number(profile$mean_sitting_days[profile$month == 12], accuracy = 0.1)`. What stood out was the workload on those days. The Nationalrat passed **`r scales::number(december$per_sitting_day, accuracy = 0.1)` bills per day**.
 
 **December sittings were busier.** In 1997–2025, the Nationalrat passed `r scales::number(profile$per_sitting_day[profile$month == 12], accuracy = 0.1)` bills per sitting day in December, compared with `r scales::number(other_rate, accuracy = 0.1)` in the rest of the year.
-
-```{r}
-#| label: fig-sittings
-#| fig-height: 5.3
-#| fig-cap: "The upper bars show the mean number of sitting days per month across 1997–2025. The lower bars divide total bills passed by total sitting days in each month over those years."
-#| fig-alt: "Two aligned monthly bar charts compare how often the Nationalrat sits with how many bills pass per sitting day. Gold diamonds show 2026, including 14 bills per day in December."
-#| code-summary: "Graph: sitting frequency and bills passed per sitting day"
-baseline <- sum(profile$decisions) / sum(profile$sitting_days)
-data <- bind_rows(
-  transmute(
-    profile,
-    month,
-    rush_period,
-    sitting_days = mean_sitting_days,
-    per_sitting_day,
-    highlight = FALSE
-  ),
-  transmute(
-    current,
-    month,
-    rush_period,
-    sitting_days,
-    per_sitting_day,
-    highlight = TRUE
-  )
-) |>
-  pivot_longer(c(sitting_days, per_sitting_day), names_to = "measure") |>
-  mutate(
-    measure = factor(
-      measure,
-      levels = c("sitting_days", "per_sitting_day"),
-      labels = c("Sitting days per month", "Bills passed per sitting day")
-    )
-  )
-
-ggplot(
-  filter(data, !highlight),
-  aes(month, value, fill = rush_period)
-) +
-  geom_col(width = .73, na.rm = TRUE) +
-  geom_hline(
-    data = filter(data, measure == "Bills passed per sitting day") |>
-      distinct(measure) |>
-      mutate(baseline = baseline),
-    aes(yintercept = baseline),
-    linetype = "dashed",
-    colour = "#344A5E"
-  ) +
-  geom_point(
-    data = filter(data, highlight, !is.na(value)), aes(month, value), inherit.aes = FALSE,
-    shape = 23, fill = "#FFD044", colour = "#172A3C", size = 3.8, stroke = .8
-  ) +
-  facet_wrap(vars(measure), ncol = 1, scales = "free_y") +
-  scale_x_continuous(
-    breaks = 1:12,
-    labels = lubridate::month(1:12, label = TRUE, locale = "C")
-  ) +
-  scale_y_continuous(expand = expansion(mult = c(.065, .08))) +
-  scale_fill_manual(
-    values = c("June–July" = "#247974", "November–December" = "#9A452C",
-               "Other months" = "#71869B"),
-    guide = "none"
-  ) +
-  labs(
-    x = NULL,
-    y = NULL
-  ) +
-  theme_seasonality() +
-  theme(strip.text = element_text(hjust = 0, face = "bold")) +
-  labs(caption = str_c(
-    "Bars show 1997–2025. Gold diamonds show 2026.",
-    "Dashed line shows the 1997–2025 rate across all months.",
-    caption_base(),
-    sep = "\n"
-  ))
-```
 
 # How long do sittings and speeches last?
 
@@ -1086,76 +967,6 @@ ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
 Across the three regular sittings on 9–11 December 2026, the median sitting day lasted **`r scales::number(december_2026$median_hours, accuracy = 0.1)` hours**. The median contribution lasted **`r scales::number(december_2026$median_speech_minutes, accuracy = 0.1)` minutes**, and each sitting averaged **`r scales::number(december_2026$mean_contributions, accuracy = 0.1)` contributions**.
 
 The boxes give each year from 1997 to 2025 equal weight. Each box spans the middle half of the yearly values, and the whiskers reach the furthest observations within 1.5 interquartile ranges of the quartiles. August has very few sittings, so its boxes tell us little about a typical year.
-
-# Does the pattern hold across terms?
-
-A term can start or end just before a busy month. The XXVIII term is still under way. I use all observed votes in each term, including 1996.
-
-```{r}
-#| label: fig-legislative-periods
-#| fig-height: 4
-#| fig-cap: "June–July and November–December shares by Nationalrat legislative period."
-#| fig-alt: "The relative weight of summer and year-end bill counts varies by legislative period."
-#| code-summary: "Graph: summer and year-end shares by legislative period"
-terms <- passed |>
-  mutate(date = date_passed) |>
-  distinct(item_url, .keep_all = TRUE) |>
-  summarise(
-    june_july = mean(month(date) %in% 6:7),
-    nov_dec = mean(month(date) %in% 11:12),
-    .by = legis_period
-  ) |>
-  mutate(
-    legis_period = as.integer(as.roman(legis_period)),
-    ongoing = legis_period == 28L
-  ) |>
-  arrange(legis_period)
-
-terms |>
-  mutate(
-    period = str_c(
-      as.roman(legis_period),
-      case_when(
-        ongoing ~ " *",
-        TRUE ~ ""
-      )
-    )
-  ) |>
-  pivot_longer(
-    c(june_july, nov_dec),
-    names_to = "window",
-    values_to = "share"
-  ) |>
-  mutate(
-    window = recode_values(
-      window,
-      from = c("june_july", "nov_dec"),
-      to = c("June–July", "November–December")
-    )
-  ) |>
-  ggplot(aes(share, fct_inorder(period), colour = window, shape = window)) +
-  geom_point(size = 3.4, position = position_dodge(width = .5)) +
-  scale_x_continuous(
-    labels = scales::label_percent(accuracy = 1),
-    limits = c(0, NA),
-    expand = expansion(mult = c(0, .12))
-  ) +
-  scale_colour_manual(values = c("June–July" = "#247974", "November–December" = "#9A452C")) +
-  scale_shape_manual(values = c(16, 17)) +
-  labs(
-    x = "Share of bills passed in the legislative period",
-    y = NULL,
-    colour = NULL,
-    shape = NULL
-  ) +
-  theme_seasonality() +
-  theme(panel.grid.major.x = element_line(colour = "#E8EDF2")) +
-  labs(caption = str_c(
-    "* XXVIII is ongoing. The term comparison includes 1996.",
-    caption_base(),
-    sep = "\n"
-  ))
-```
 
 # Conclusion
 
