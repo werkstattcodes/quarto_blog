@@ -435,7 +435,7 @@ gap <- max(decision_points$value) * .06
 
 chart <- ggplot(filter(decision_points, year < 2026), aes(month, value, group = month)) +
   geom_boxplot(
-    aes(fill = rush_period), width = .56, alpha = .35, linewidth = .45,
+    fill = NA, width = .56, linewidth = .45,
     outlier.shape = NA, na.rm = TRUE
   ) +
   geom_point(
@@ -453,11 +453,6 @@ chart <- ggplot(filter(decision_points, year < 2026), aes(month, value, group = 
   scale_colour_manual(NULL, values = c("#294C69", "#D43819", "#F5C400")) +
   scale_shape_manual(NULL, values = c(16, 16, 16)) +
   scale_size_manual(NULL, values = c(1.6, 2, 2)) +
-  scale_fill_manual(
-    values = c("June–July" = "#247974", "November–December" = "#9A452C",
-               "Other months" = "#71869B"),
-    guide = "none"
-  ) +
   scale_x_continuous(
     breaks = 1:12,
     labels = lubridate::month(1:12, label = TRUE, locale = "C")
@@ -694,7 +689,7 @@ gap <- max(bill_points$value) * .06
 
 chart <- ggplot(filter(bill_points, year < 2026), aes(month, value, group = month)) +
   geom_boxplot(
-    aes(fill = rush_period), width = .56, alpha = .35, linewidth = .45,
+    fill = NA, width = .56, linewidth = .45,
     outlier.shape = NA, na.rm = TRUE
   ) +
   geom_point(
@@ -712,11 +707,6 @@ chart <- ggplot(filter(bill_points, year < 2026), aes(month, value, group = mont
   scale_colour_manual(NULL, values = c("#294C69", "#D43819", "#F5C400")) +
   scale_shape_manual(NULL, values = c(16, 16, 16)) +
   scale_size_manual(NULL, values = c(1.6, 2, 2)) +
-  scale_fill_manual(
-    values = c("June–July" = "#247974", "November–December" = "#9A452C",
-               "Other months" = "#71869B"),
-    guide = "none"
-  ) +
   scale_x_continuous(
     breaks = 1:12,
     labels = lubridate::month(1:12, label = TRUE, locale = "C")
@@ -1021,13 +1011,6 @@ measures <- c(
 )
 points <- simple_sittings |>
   filter(year >= 1997) |>
-  mutate(
-    rush_period = case_when(
-      month %in% 6:7 ~ "June–July",
-      month %in% 11:12 ~ "November–December",
-      TRUE ~ "Other months"
-    )
-  ) |>
   pivot_longer(all_of(names(measures)), names_to = "measure") |>
   mutate(
     measure = factor(
@@ -1060,7 +1043,7 @@ points <- simple_sittings |>
 
 chart <- ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
   geom_boxplot(
-    aes(fill = rush_period), width = .56, alpha = .35, linewidth = .45,
+    fill = NA, width = .56, linewidth = .45,
     outlier.shape = NA, na.rm = TRUE
   ) +
   geom_point(
@@ -1070,11 +1053,6 @@ chart <- ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
   scale_colour_manual(NULL, values = c("#294C69", "#D43819", "#F5C400")) +
   scale_shape_manual(NULL, values = c(16, 16, 16)) +
   scale_size_manual(NULL, values = c(1.6, 2, 2)) +
-  scale_fill_manual(
-    values = c("June–July" = "#247974", "November–December" = "#9A452C",
-               "Other months" = "#71869B"),
-    guide = "none"
-  ) +
   scale_x_continuous(
     breaks = 1:12,
     labels = lubridate::month(1:12, label = TRUE, locale = "C")
