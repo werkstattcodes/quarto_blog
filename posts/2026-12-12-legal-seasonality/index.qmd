@@ -37,17 +37,12 @@ Does Austria’s Nationalrat regularly experience a legislative Christmas rush? 
 
 - **July and December are the busiest months.** From 1997 to 2025, the Nationalrat passed a median of 31 bills in July and 32 in December.
 - **December 2026 was unusually busy.** Only three of the previous 29 Decembers saw more bills pass. They were 2007, 2020 and 2021.
-- **The December peak largely disappears in election years.** The median was 4.5 bills in the eight election years and 34 in the other 21 years.
 - **December sitting days are busier.** The Nationalrat passed 9.7 bills per sitting day in December, compared with 4.1 during the rest of the year.
 - **Government submissions peak a month earlier.** The monthly medians were 14 bills in June and 18 in November.
 
 :::: {.content-visible when-format="html"}
 ::: {layout-ncol="2"}
 ![Bills passed by month](index_files/figure-html/fig-adopted-bills-1.png){group="seasonality_results"}
-
-![Bills passed in election and non-election years](index_files/figure-html/fig-adopted-bills-by-election-1.png){group="seasonality_results"}
-
-![Monthly bills passed in each election year](index_files/figure-html/fig-election-calendar-1.png){group="seasonality_results"}
 
 ![Government bills tabled each month](index_files/figure-html/fig-government-bills-1.png){group="seasonality_results"}
 
@@ -141,11 +136,10 @@ The [government bill list](https://www.parlament.gv.at/recherchieren/open-data/d
 
 ```{r}
 #| label: initiatives
-#| eval: false
 #| code-summary: "Get government, MP and committee bills since the XX legislative period"
 government <- get_items(institution = "NR", legis_period = 20:28,
                         item = "RV", type_doc = "RV", echo = TRUE)
-                        
+
 parliamentary <- get_items(institution = "NR", legis_period = 20:28,
                            item = "ANTR", type_doc = c("A", "BUA"), echo = TRUE)
 
@@ -156,24 +150,11 @@ bills <- bind_rows(government, parliamentary) |>
   distinct(item_url, .keep_all = TRUE)
 ```
 
-```{r}
-#| label: save-bills
-#| include: false
-nanoparquet::write_parquet(bills, here::here(wd_post, "data", "bills.parquet"))
-```
-
-```{r}
-#| label: load-bills
-#| include: false
-bills <- nanoparquet::read_parquet(here::here(wd_post, "data", "bills.parquet"))
-```
-
-
 ## When did the Nationalrat pass it?
 
 I follow the approach in [Parliament’s analysis of legislative initiatives](https://www.parlament.gv.at/recherchieren/open-data/showcases/Welche-Gesetzesinitiativen-sind-erfolgreich). I count a bill as passed when the Nationalrat adopts it in third reading. This excludes other parliamentary decisions, such as the approval of international treaties.
 
-For each initiative, I use `get_item_details()` to retrieve its procedural history. I request two histories at a time and save successful responses after each batch of 100 URLs. On the next run I can reuse those histories and retry any failures. I then look for the entry recording a successful third reading.
+For each initiative, I use `get_item_details()` to retrieve its procedural history. I request up to four histories at a time and save successful responses after each batch of 100 URLs. On the next run I can reuse those histories and retry any failures. I then look for the entry recording a successful third reading.
 
 ```{r}
 #| label: get-stages
@@ -380,6 +361,32 @@ stopifnot(
 ```
 
 ```{r}
+#| label: election-data
+#| code-summary: "Save monthly totals, election-year counts by origin and term dates for part two"
+stopifnot(!any(stage_summary$stage_status == "error"))
+dissolutions <- passed |>
+  filter(str_detect(title, regex("vorzeitig.*beend", ignore_case = TRUE))) |>
+  transmute(legis_period_rom = legis_period, vote = date_passed)
+
+terms <- periods |>
+  filter(!is.na(date_end)) |>
+  select(legis_period_rom, legis_period, date_start, date_end) |>
+  left_join(dissolutions, by = "legis_period_rom", relationship = "one-to-one")
+
+summary_dir <- file.path(wd_post, "summary")
+dir.create(summary_dir, showWarnings = FALSE)
+comparison |>
+  select(year, month, decisions, submitted, election_year) |>
+  write_tsv(file.path(summary_dir, "monthly-counts.tsv"))
+monthly |>
+  filter(year(period) %in% election_years) |>
+  select(period, origin, passed) |>
+  arrange(period, origin) |>
+  write_tsv(file.path(summary_dir, "election-origins.tsv"))
+write_tsv(terms, file.path(summary_dir, "terms.tsv"))
+```
+
+```{r}
 #| label: chart-caption
 #| code-summary: "Set the shared source, dates and author credit"
 caption_base <- function(coverage = str_c(
@@ -477,292 +484,13 @@ chart <- ggplot(filter(decision_points, year < 2026), aes(month, value, group = 
 save_figure(chart, "fig-adopted-bills-1.png", height = 5.4)
 ```
 
-## What changes in an election year?
-
-```{r}
-#| label: election-years
-#| code-summary: "Compare December counts and November–December totals by election status"
-december_medians <- profile_decembers |>
-  summarise(years = n(), december = median(decisions), .by = election_year)
-elections <- filter(december_medians, election_year)
-other_years <- filter(december_medians, !election_year)
-year_end_counts <- history |>
-  filter(year < 2026, month %in% 11:12) |>
-  summarise(total = sum(decisions), .by = c(year, election_year))
-```
-
-Separate the election years from the others and two different legislative calendars emerge. In both groups, July is one of the busiest months. By December, the resemblance has gone.
-
-The December median was **`r elections$december` bills** in the eight election years and **`r other_years$december`** in the other `r other_years$years` years. Take November and December together and the two groups don’t even overlap. MPs passed at most nine bills across those two months in an election year and at least 21 in every other year.
-
-All eight elections took place in autumn. Campaigning, the first sittings of a new Nationalrat and negotiations over a new government could all interrupt the usual rhythm. These figures can’t tell us how much each contributed.
-
-```{r}
-#| label: fig-adopted-bills-by-election
-#| fig-width: 8.6
-#| fig-height: 8.4
-#| fig-cap: "Both panels count federal bills passed in third reading. The boxes cover 21 non-election years above and eight election years below. Grey dots show the other group. Yellow circles mark 2026."
-#| fig-alt: "Yellow circles show 2026. Bill counts peak in July and December in non-election years. The autumn peak disappears in election years."
-#| code-summary: "Graph: election and non-election years with monthly medians"
-points <- decision_points |>
-  mutate(x = month + .72 * (x - month)) |>
-  mutate(
-    election_group = factor(
-      election_year,
-      levels = c(FALSE, TRUE),
-      labels = c("Non-election years", "Election years")
-    )
-  )
-
-# Place the median at the end of the line opposite the coloured circles.
-medians <- points |>
-  filter(year < 2026) |>
-  summarise(
-    value = median(value),
-    .by = c(month, election_group, election_year)
-  ) |>
-  mutate(
-    x = month + if_else(election_year, .265, -.265),
-    align = if_else(election_year, 0, 1),
-    label = if_else(
-      month == 12 & !election_year,
-      str_c("Median ", value),
-      as.character(value)
-    )
-  )
-
-maxima <- points |>
-  arrange(desc(year)) |>
-  slice_max(value, by = c(month, election_group), with_ties = FALSE) |>
-  filter((election_year & month %in% 5:7) |
-         (!election_year & month %in% c(7, 9:12)))
-gap <- max(points$value) * .06
-
-chart <- ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
-  # Without the facet variable, the grey points appear in both panels.
-  geom_point(
-    data = select(points, -election_group), aes(x = x),
-    colour = "#C4C9CE", size = 1.55, show.legend = FALSE
-  ) +
-  geom_boxplot(
-    aes(linetype = "Median number of bills passed"), fill = NA,
-    width = .36, linewidth = .45, outlier.shape = NA, na.rm = TRUE, key_glyph = "path"
-  ) +
-  geom_point(
-    data = points, aes(x = x, colour = year_type, shape = year_type, size = year_type),
-    fill = "#FFD044", stroke = .65, na.rm = TRUE
-  ) +
-  geom_segment(
-    data = maxima, aes(x = x, xend = x, yend = value + gap * .6),
-    colour = "#6C7E8F", linewidth = .32
-  ) +
-  geom_text(
-    data = maxima, aes(x = x, y = value + gap, label = year),
-    colour = "#18334B", size = 3.2, fontface = "plain"
-  ) +
-  scale_colour_manual(NULL, values = c("#294C69", "#D43819", "#F5C400")) +
-  scale_shape_manual(NULL, values = c(16, 16, 16)) +
-  scale_size_manual(NULL, values = c(1.6, 2, 2)) +
-  scale_x_continuous(
-    breaks = 1:12,
-    labels = lubridate::month(1:12, label = TRUE, locale = "C")
-  ) +
-  scale_y_continuous(expand = expansion(mult = c(.065, .08))) +
-  labs(x = NULL, y = NULL) +
-  theme_seasonality() +
-  theme(legend.margin = margin(0, 0, 0, 0)) +
-  labs(
-    title = "When does the Nationalrat pass bills?",
-    y = "Bills passed per month"
-  ) +
-  scale_linetype_manual(NULL, values = "solid") +
-  guides(
-    colour = guide_legend(order = 1),
-    shape = guide_legend(order = 1),
-    size = guide_legend(order = 1),
-    linetype = guide_legend(
-      order = 2,
-      override.aes = list(linewidth = .9, alpha = 1)
-    )
-  ) +
-  geom_text(
-    data = medians,
-    aes(x = x, label = label, hjust = align),
-    size = 3,
-    fontface = "bold",
-    colour = "#172A3C"
-  ) +
-  facet_wrap(vars(election_group), ncol = 1, axes = "all_x") +
-  theme(
-    plot.subtitle = ggtext::element_textbox_simple(
-      hjust = 0,
-      width = grid::unit(.9, "npc"),
-      lineheight = 1.15,
-      margin = margin(t = 4, b = 10)
-    ),
-    legend.position = "top",
-    legend.justification = "left",
-    legend.location = "plot",
-    legend.box.spacing = grid::unit(4, "pt"),
-    strip.text = element_text(hjust = 0, face = "bold")
-  ) +
-  labs(caption = str_c(
-    "Successful third readings of government (RV), MP (A) and committee bills (BUA).",
-    "Box labels show medians for 1997–2025. Years mark selected monthly maxima. Grey dots show the other group.",
-    caption_base(),
-    sep = "\n"
-  )) +
-  labs(
-    subtitle = str_c(
-      "From 1997 to 2025, bill counts typically peaked in July and December. ",
-      "In November and December combined, the Nationalrat passed just ",
-      str_c(range(year_end_counts$total[year_end_counts$election_year]), collapse = "–"),
-      " bills ",
-      "in election years, compared with ",
-      str_c(range(year_end_counts$total[!year_end_counts$election_year]), collapse = "–"),
-      " in non-election years."
-    )
-  )
-
-save_figure(chart, "fig-adopted-bills-by-election-1.png", height = 8.4)
-```
-
-## Does it matter how early the election comes?
-
-Only two of these eight elections followed a [full parliamentary term](https://www.parlament.gv.at/verstehen/demokratie-wahlen/parlament-wahlen/wahlen-nr), in 2013 and 2024. The other six followed a vote to end the term early. But how early?
-
-Take 2006 and 2008. In 2006, all four parliamentary parties agreed to [bring the election forward by eight weeks](https://www.parlament.gv.at/aktuelles/pk/jahr_2006/pk0694) from the last possible polling date. In 2008, the Nationalrat voted in July to shorten the term and voters went to the polls that September, although the next election [wasn’t due until autumn 2010](https://www.parlament.gv.at/dokument/XXIII/A/841/fnameorig_115366.html).
-
-I call an election **regular** if the outgoing Nationalrat served a full term. For shortened terms, I use **snap** if election day fell at least six months before the term would normally have ended and **near-regular** otherwise. Six months is my own cut-off. It measures how early the election came. It tells us little about how much warning voters had.[^term-length]
-
-[^term-length]: I count four years from the first sitting of the outgoing Nationalrat through term XXIII and five years from term XXIV onwards. I identify the vote to end a term early by looking for a successful third reading of the relevant bill. The Nationalrat can still pass legislation after that vote.
-
-The dashed line marks that parliamentary vote. The red line marks [election day](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html). Each bar covers a whole month, so it can include bills passed on either side of a line. The headings show the [government in office on election day](https://www.bundeskanzleramt.gv.at/bundeskanzleramt/geschichte/regierungen-seit-1945), including Brigitte Bierlein’s non-partisan caretaker cabinet in 2019.
-
-```{r}
-#| label: fig-election-calendar
-#| fig-width: 9.2
-#| fig-height: 9
-#| fig-cap: "Monthly bills passed in the eight Nationalrat election years from 1997 to 2025, stacked by who introduced them. Headings classify election timing. Dashed lines mark votes to end the term early and red lines mark elections."
-#| fig-alt: "Four snap, two near-regular and two regular elections are shown by year. Of the ten bills passed in September 2008, nine came from MPs and one from the government. Red lines mark election dates."
-#| code-summary: "Graph: monthly bills passed by origin and election date"
-dissolutions <- passed |>
-  filter(str_detect(title, regex("vorzeitig.*beend", ignore_case = TRUE))) |>
-  transmute(legis_period_rom = legis_period, vote = date_passed)
-
-terms <- periods |>
-  filter(!is.na(date_end)) |>
-  mutate(full_end = date_start %m+% years(if_else(as.integer(legis_period) < 24, 4L, 5L))) |>
-  left_join(dissolutions, by = "legis_period_rom", relationship = "one-to-one")
-
-# Nationalratswahlen, Austrian Ministry of the Interior (BMI).
-polls <- tribble(
-  ~election_date, ~government,
-  "1999-10-03",   "SPÖ / ÖVP",
-  "2002-11-24",   "ÖVP / FPÖ",
-  "2006-10-01",   "ÖVP / BZÖ",
-  "2008-09-28",   "SPÖ / ÖVP",
-  "2013-09-29",   "SPÖ / ÖVP",
-  "2017-10-15",   "SPÖ / ÖVP",
-  "2019-09-29",   "Bierlein (non-partisan)",
-  "2024-09-29",   "ÖVP / Die Grünen"
-) |>
-  mutate(election_date = ymd(election_date)) |>
-  inner_join(terms, by = join_by(between(election_date, date_start, date_end)),
-             relationship = "one-to-one") |>
-  mutate(
-    year = year(election_date),
-    timing = case_when(
-      is.na(vote) ~ "Regular",
-      election_date <= full_end %m-% months(6) ~ "Snap",
-      TRUE ~ "Near-regular"
-    ),
-    panel = str_c(year, "  ·  ", government, "  ·  ", timing)
-  )
-
-# Check against Parliament’s list of completed full terms in this period.
-stopifnot(setequal(polls$year[is.na(polls$vote)], c(2013, 2024)),
-          all(polls$vote < polls$election_date, na.rm = TRUE))
-
-markers <- polls |>
-  select(year, election_date, vote) |>
-  pivot_longer(-year, names_to = "event", values_to = "date", values_drop_na = TRUE) |>
-  mutate(
-    # Centre each line on the day within its month.
-    x = month(date) - .5 + (day(date) - .5) / days_in_month(date),
-    label = str_c(day(date), " ", month(date, label = TRUE, locale = "C"))
-  )
-
-election_months <- monthly |>
-  mutate(year = year(period), month = month(period),
-         origin = factor(origin, levels = c("RV", "A", "BUA"))) |>
-  filter(year %in% election_years)
-stopifnot(setequal(election_months$year, polls$year))
-
-chart <- ggplot(election_months, aes(month, passed, fill = origin)) +
-  geom_col(width = .8, position = position_stack(reverse = TRUE)) +
-  scale_fill_manual(
-    name = NULL,
-    values = c(RV = "#294C69", A = "#40A99B", BUA = "#E8B34F"),
-    labels = c("Government bills (RV)", "MP initiatives (A)", "Committee initiatives (BUA)")
-  ) +
-  geom_vline(
-    data = markers, aes(xintercept = x, colour = event, linetype = event), linewidth = .65
-  ) +
-  geom_text(
-    data = markers, aes(x = x, y = 63, label = label, colour = event),
-    inherit.aes = FALSE, hjust = 1.15, size = 3, fontface = "bold"
-  ) +
-  scale_colour_manual(values = c(vote = "#56616D", election_date = "#C63116"), guide = "none") +
-  scale_linetype_manual(values = c(vote = "dashed", election_date = "solid"), guide = "none") +
-  facet_wrap(
-    vars(year), ncol = 2, axes = "all_x",
-    labeller = labeller(year = set_names(polls$panel, polls$year))
-  ) +
-  scale_x_continuous(
-    breaks = 1:12, labels = lubridate::month(1:12, label = TRUE, locale = "C"),
-    limits = c(.5, 12.5), expand = expansion(0)
-  ) +
-  scale_y_continuous(breaks = seq(0, 60, 20), expand = expansion(mult = c(0, .06))) +
-  labs(
-    title = "When does the Nationalrat pass bills in election years?",
-    subtitle = "Dashed grey lines mark votes to end the term early. Red lines mark election day.",
-    x = NULL, y = "Bills passed per month",
-    caption = str_c(
-      "Snap elections took place at least six months before the full term was due to end.\nElection dates from Austria’s Interior Ministry. Governments on election day from the Federal Chancellery.",
-      caption_base(), sep = "\n"
-    )
-  ) +
-  theme_seasonality() +
-  theme(
-    legend.position = "top",
-    legend.justification = "left",
-    legend.location = "plot",
-    strip.text = element_text(hjust = 0, face = "bold", colour = "#172A3C"),
-    axis.text.x = element_text(size = 8.5),
-    panel.spacing = grid::unit(1.2, "lines")
-  )
-
-save_figure(chart, "fig-election-calendar-1.png", height = 9, width = 9.2)
-```
-
-In 2002, MPs passed no bills in October, November or December. In 2008 they passed ten in September alone, nine of them introduced by MPs. Both were snap elections. And the unusually early peak in May 2006, when 46 bills passed, came well before the vote to shorten the term. With just eight elections, I’d hesitate to read a general rule into any of these patterns.
-
 # When does the government submit its bills?
 
 When do the bills that MPs vote on in December actually reach Parliament? Take the [bill allowing vaccinations in pharmacies](https://www.parlament.gv.at/gegenstand/XXVIII/I/725). The Nationalrat received it on 17 November and passed it on 11 December. It counts once in November’s submissions and once among the bills passed in December.
 
-```{r}
-#| label: government-bills
-#| code-summary: "Compare November submissions in election and non-election years"
-november <- history |>
-  filter(month == 11) |>
-  summarise(bills = median(submitted), .by = election_year)
-```
-
 The Nationalrat received **`r bill_months$submitted[bill_months$year == 2026 & bill_months$month == 11]` government bills in November** and **`r bill_months$submitted[bill_months$year == 2026 & bill_months$month == 12]` in December 2026 through `r format(date_cut_off, "%d %B")`**. The pharmacy bill is one of those November arrivals, even though it was part of December’s legislative workload.
 
-| Measure | [Bills passed](#fig-adopted-bills-by-election) | [Government bills submitted](#fig-government-bills) |
+| Measure | [Bills passed](#fig-adopted-bills) | [Government bills submitted](#fig-government-bills) |
 |:---|:---|:---|
 | Unit | One initiative with a successful third reading | One government bill submitted to the Nationalrat |
 | Origin | Government, MPs and committees | Federal government only |
@@ -852,7 +580,6 @@ chart <- ggplot(filter(bill_points, year < 2026), aes(month, value, group = mont
 save_figure(chart, "fig-government-bills-1.png", height = 5.4)
 ```
 
-The election-year difference is already visible in November. The government submitted a median of **`r november$bills[november$election_year]` bill** in November of an election year, compared with **`r november$bills[!november$election_year]` bills** in other Novembers.
 
 Compare June’s submissions with July’s votes, then November’s submissions with December’s votes. The peaks are a month apart. It would be tempting to conclude that a typical bill takes a month to pass. But the two columns cover different groups of bills. To measure processing time, we need to follow each bill individually. The 2026 figures run through `r format(date_cut_off, "%d %B")`.
 
@@ -1209,6 +936,4 @@ There is a legislative Christmas rush in Austria. There’s a summer rush, too.
 
 What made December 2026 unusual was the size of the peak. Only three of the previous 29 Decembers were busier. The timing was familiar. July and December stand out even after allowing for how often the Nationalrat sits.
 
-The first signs of that rhythm appear in the government’s submissions, which peak in June and November. And the clearest exception comes in election years. July remains busy, but by December the usual surge in votes has largely disappeared.
-
-One question still interests me. Do bills passed just before a recess make their way through Parliament faster? We now have the tabling date and the third-reading date for each successful initiative, so we can compare elapsed times in a follow-up post. How closely MPs scrutinised those bills is a different question.
+There’s one place where that rhythm breaks down. Look again at the red dots in December. Why did the Nationalrat pass so few bills at the end of those eight years? I follow that question in [When elections interrupt the legislative calendar](../2026-12-27-elections-and-legislation/index.qmd).
