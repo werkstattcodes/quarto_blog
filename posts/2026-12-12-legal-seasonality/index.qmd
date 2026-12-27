@@ -23,11 +23,23 @@ knitr:
     fig.width: 7.5
 ---
 
+Reading [ORF’s account](https://orf.at/stories/3450726/) of the Austrian government’s *Herbst der Ergebnisse* (“autumn of results”), I was struck by how much of that autumn came down to three days in December. On 9 December 2026, [Chancellor Christian Stocker](https://www.bundeskanzleramt.gv.at/bundeskanzleramt/nachrichten-der-bundesregierung/2026/12/bundeskanzler-stocker-bundesregierung-hat-herbst-der-ergebnisse-geliefert.html) said the government had put **40 proposals** before Parliament for a vote that week.
+
+By the time the Nationalrat closed its [last scheduled sitting of the year](https://www.parlament.gv.at/aktuelles/mediathek/XXVIII/NRSITZ/114?DEBATTE=400) on 11 December, MPs had passed **42 bills in three days**. Of those, 26 came from the government, 11 from MPs and five from parliamentary committees.
+
+The two figures count different things. Stocker was describing the government’s agenda for the week. I counted bills that passed their third reading, whoever introduced them. Matching the two would require checking the government’s list proposal by proposal.
+
+Forty-two bills in three days struck me as quite a lot. But was it?
+
+Does Austria’s Nationalrat regularly experience a legislative Christmas rush? And if so, does the same thing happen before the summer break?
+
 # Just the results, please {.unnumbered}
 
-**July and December stand out.** The peaks come a little earlier for government submissions. The distinction matters because a bill passed in December may have been on the Nationalrat’s agenda for months.
-
-**In three sitting days in December 2026 the Nationalrat passed 42 bills.** Of those, 26 came from the government, 11 from MPs and five from committees.
+- **July and December are the busiest months.** From 1997 to 2025, the Nationalrat passed a median of 31 bills in July and 32 in December.
+- **December 2026 was unusually busy.** Only three of the previous 29 Decembers saw more bills pass. They were 2007, 2020 and 2021.
+- **The December peak largely disappears in election years.** The median was 4.5 bills in the eight election years and 34 in the other 21 years.
+- **December sitting days are busier.** The Nationalrat passed 9.7 bills per sitting day in December, compared with 4.1 during the rest of the year.
+- **Government submissions peak a month earlier.** The monthly medians were 14 bills in June and 18 in November.
 
 :::: {.content-visible when-format="html"}
 ::: {layout-ncol="2"}
@@ -42,14 +54,6 @@ knitr:
 ![Sitting hours, speech length and number of contributions](index_files/figure-html/fig-sitting-speeches-1.png){group="seasonality_results"}
 :::
 ::::
-
-# Context
-
-What caught my eye in [ORF’s account](https://orf.at/stories/3450726/) of the Austrian government’s *Herbst der Ergebnisse* (“autumn of results”) was how much of that autumn came down to three days in December. On 9 December 2026, [Chancellor Christian Stocker](https://www.bundeskanzleramt.gv.at/bundeskanzleramt/nachrichten-der-bundesregierung/2026/12/bundeskanzler-stocker-bundesregierung-hat-herbst-der-ergebnisse-geliefert.html) said the government had put **40 proposals** before Parliament for a vote that week.
-
-By the time the Nationalrat closed its [last scheduled sitting of the year](https://www.parlament.gv.at/aktuelles/mediathek/XXVIII/NRSITZ/114?DEBATTE=400) on 11 December, MPs had passed **42 bills in three days**. They voted to [reform military and civilian service](https://www.parlament.gv.at/aktuelles/pk/jahr_2026/pk1211) and to [allow pharmacists to administer vaccines](https://www.parlament.gv.at/aktuelles/pk/jahr_2026/pk1232), among other things.
-
-The chancellor was talking about the government’s programme. My question is broader. How often do bills from any of these three sources reach their final vote just before Christmas? Does the same thing happen before the summer break?
 
 # Load packages
 
@@ -90,7 +94,7 @@ theme_seasonality <- function() {
 
 # Get data
 
-Every bill starts with a date of receipt. Only some acquire a second date, the day the Nationalrat passes them. I keep both dates on the same row so that a bill can feature in one month’s submissions and another month’s votes.
+I want to know when bills reach Parliament and when MPs pass them. I keep both dates on the same row so that a bill submitted in November and passed in December contributes to the right month in each series.
 
 ```{mermaid}
 %%| label: fig-workflow
@@ -112,7 +116,7 @@ flowchart TD
 
 ## When was the bill tabled?
 
-The [government bill list](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/regierungsvorlagen) and [parliamentary motions](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/antraege) go back to the XX legislative period, which began on 15 January 1996. I use the date returned by `get_items()` for each dossier.
+The [government bill list](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/regierungsvorlagen) and [parliamentary motions](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/antraege) cover the period I’m interested in, starting with the 20th legislative period (XX) on 15 January 1996. I use the date that `get_items()` returns for each initiative as its tabling date.
 
 | Who initiated the bill? | Parliamentary document | ParlAT selection |
 |:---|:---|:---|
@@ -137,9 +141,9 @@ bills <- bind_rows(government, parliamentary) |>
 
 ## When did the Nationalrat pass it?
 
-I use the same event as [Parliament’s analysis of legislative initiatives](https://www.parlament.gv.at/recherchieren/open-data/showcases/Welche-Gesetzesinitiativen-sind-erfolgreich). The bill must have passed its third reading. A treaty approval has no such vote.
+I follow the approach in [Parliament’s analysis of legislative initiatives](https://www.parlament.gv.at/recherchieren/open-data/showcases/Welche-Gesetzesinitiativen-sind-erfolgreich). I count a bill as passed when the Nationalrat adopts it in third reading. This excludes other parliamentary decisions, such as the approval of international treaties.
 
-For each URL I ask ParlAT for the procedural stages, unnest them and look for the successful third reading. This is the slowest step. Each render requests the histories directly from Parliament.
+For each initiative, I use `get_item_details()` to retrieve its procedural history. I then unnest the stages and look for the entry recording a successful third reading. Retrieving thousands of individual histories takes most of the time in this analysis.
 
 ```{r}
 #| label: third-readings
@@ -184,7 +188,7 @@ legislation <- bills |>
 passed <- legislation |> filter(!is.na(date_passed))
 ```
 
-An empty passage date means that I found no successful third reading. That includes pending and withdrawn proposals as well as defeated bills. Passage here refers to the Nationalrat’s vote. Promulgation can come later.
+A blank passage date means I found no successful third reading. The proposal could still be pending, or it could have been withdrawn or defeated. The date I use for passage is the Nationalrat’s vote. Promulgation can come later.
 
 ```{r}
 #| label: by-origin
@@ -195,13 +199,13 @@ legislation |>
   knitr::kable(col.names = c("Origin", "Tabled", "Passed"))
 ```
 
-These counts cover just the three routes above. They leave out other legislative business such as the federal accounts and initiatives from the Bundesrat. Each dossier counts once. For example, [one committee report](https://www.parlament.gv.at/gegenstand/XX/I/1530) led to two successful third readings on the same day.
+I count each initiative once, even when it leads to more than one vote. For example, [one committee report](https://www.parlament.gv.at/gegenstand/XX/I/1530) led to two successful third readings on the same day. The figures cover the three routes listed above and exclude initiatives from the Bundesrat and other business such as the federal accounts.[^dates]
 
-Two older records need care. For [XX/I/367](https://www.parlament.gv.at/gegenstand/XX/I/367), Parliament dates the vote to 12 December 1996, a week earlier than the date returned by ParlAT. I use Parliament’s date. For [XX/I/1219](https://www.parlament.gv.at/gegenstand/XX/I/1219), the list date falls five days after the vote. I keep both dates as supplied and leave the elapsed time blank.
+[^dates]: Two older records need care. For [XX/I/367](https://www.parlament.gv.at/gegenstand/XX/I/367), Parliament dates the vote to 12 December 1996, a week earlier than the date returned by ParlAT. I use Parliament’s date. For [XX/I/1219](https://www.parlament.gv.at/gegenstand/XX/I/1219), the list date falls five days after the vote. I keep both dates as supplied and leave the elapsed time blank.
 
 # When does the Nationalrat pass bills?
 
-I count submissions by the date tabled and successful bills by their third-reading date. For a fair comparison, a month in which no bill passed has to contribute a zero. Term XX began partway through January 1996. I show 1996 in the heatmap and use 1997–2025 for the historical boxes.
+For each month, I count how many bills passed their third reading. If none passed, I record a zero. Leaving those months out would make quiet periods look busier than they were. The heatmap includes the partial year 1996. For the boxplots I use the 29 complete years from 1997 to 2025 and show 2026 separately.
 
 ```{r}
 #| label: monthly-counts
@@ -281,9 +285,11 @@ caption_base <- function(coverage = str_c(
 }
 ```
 
-From 1997 to 2025, the Nationalrat passed a median of **`r median(profile_decembers$decisions)` bills each December**. The record was `r max(profile_decembers$decisions)` in `r profile_decembers$year[which.max(profile_decembers$decisions)]`. But look at the other end of the December column. Why are several years clustered around just four or five bills?
+How unusual were those 42 bills? The median December saw **`r median(profile_decembers$decisions)` bills** pass. The record was `r max(profile_decembers$decisions)` in `r profile_decembers$year[which.max(profile_decembers$decisions)]`. So December 2026 was busy even by December standards. What surprised me more was the other end of the distribution. In several Decembers, MPs passed only four or five bills.
 
-The red circles mark the eight [Nationalrat election years](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html) from 1997 to 2025. All eight elections took place in autumn. I can use the year of the new term’s first sitting for those elections. Term XX is the exception. Its election took place in December 1995.
+Look at the red circles in the December column. They mark the eight [Nationalrat election years](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html) in the comparison.[^elections]
+
+[^elections]: For the eight elections between 1997 and 2025, the new Nationalrat first sat in the same calendar year as the election. That lets me identify election years from `get_legis_periods()`. The term that began in January 1996 followed the December 1995 election.
 
 ```{r}
 #| label: fig-adopted-bills
@@ -380,7 +386,11 @@ year_end_counts <- history |>
   summarise(total = sum(decisions), .by = c(year, election_year))
 ```
 
-In December of the eight election years, the Nationalrat passed a median of **`r elections$december` bills**, compared with **`r other_years$december`** in the other `r other_years$years` years. The comparison tells us when the slowdown occurred. It cannot isolate the effect of elections from other changes in parliamentary business.
+Separate the election years from the others and two different legislative calendars emerge. In both groups, July is one of the busiest months. By December, the resemblance has gone.
+
+The December median was **`r elections$december` bills** in the eight election years and **`r other_years$december`** in the other `r other_years$years` years. Take November and December together and the two groups don’t even overlap. MPs passed at most nine bills across those two months in an election year and at least 21 in every other year.
+
+All eight elections took place in autumn. Campaigning, the first sittings of a new Nationalrat and negotiations over a new government could all interrupt the usual rhythm. These figures can’t tell us how much each contributed.
 
 ```{r}
 #| label: fig-adopted-bills-by-election
@@ -512,7 +522,7 @@ ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
 
 # When does the government submit its bills?
 
-When did those proposals reach Parliament? Take the [bill allowing vaccinations in pharmacies](https://www.parlament.gv.at/gegenstand/XXVIII/I/725). The Nationalrat received it on 17 November and passed it on 11 December. It counts once in November’s submissions and once among the bills passed in December.
+When do the bills that MPs vote on in December actually reach Parliament? Take the [bill allowing vaccinations in pharmacies](https://www.parlament.gv.at/gegenstand/XXVIII/I/725). The Nationalrat received it on 17 November and passed it on 11 December. It counts once in November’s submissions and once among the bills passed in December.
 
 ```{r}
 #| label: government-bills
@@ -522,11 +532,11 @@ november <- history |>
   summarise(bills = median(submitted), .by = election_year)
 ```
 
-The Nationalrat received **`r bill_months$submitted[bill_months$year == 2026 & bill_months$month == 11]` government bills in November** and **`r bill_months$submitted[bill_months$year == 2026 & bill_months$month == 12]` in December 2026 through `r format(as_of, "%d %B")`**. The 40 initiatives in the news covered the government’s agenda for the final sittings. The two monthly series alone cannot tell us how many of those initiatives passed.
+The Nationalrat received **`r bill_months$submitted[bill_months$year == 2026 & bill_months$month == 11]` government bills in November** and **`r bill_months$submitted[bill_months$year == 2026 & bill_months$month == 12]` in December 2026 through `r format(as_of, "%d %B")`**. The pharmacy bill is one of those November arrivals, even though it was part of December’s legislative workload.
 
 | Measure | [Bills passed](#fig-adopted-bills-by-election) | [Government bills submitted](#fig-government-bills) |
 |:---|:---|:---|
-| Unit | One federal bill passed in third reading | One government bill submitted to the Nationalrat |
+| Unit | One initiative with a successful third reading | One government bill submitted to the Nationalrat |
 | Origin | Government, MPs and committees | Federal government only |
 | Date | Successful third reading | Receipt by the Nationalrat |
 | Stage | Passed by the Nationalrat | The bill may or may not pass |
@@ -617,9 +627,9 @@ ggplot(filter(bill_points, year < 2026), aes(month, value, group = month)) +
   ))
 ```
 
-In November the median number of government bills was **`r november$bills[november$election_year]`** in election years and **`r november$bills[!november$election_year]`** in the other years. All eight elections took place in autumn, so the calendar alone cannot tell us how much of this difference the election explains.
+The election-year difference is already visible in November. The government submitted a median of **`r november$bills[november$election_year]` bill** in November of an election year, compared with **`r november$bills[!november$election_year]` bills** in other Novembers.
 
-The two series peak a month apart. In the table below, compare June’s submissions with July’s votes, then November’s submissions with December’s votes. The 2026 figures run through `r format(as_of, "%d %B")`.
+Compare June’s submissions with July’s votes, then November’s submissions with December’s votes. The peaks are a month apart. It would be tempting to conclude that a typical bill takes a month to pass. But the two columns cover different groups of bills. To measure processing time, we need to follow each bill individually. The 2026 figures run through `r format(as_of, "%d %B")`.
 
 ```{r}
 #| label: tbl-seasonal-peaks
@@ -643,7 +653,7 @@ comparison |>
   knitr::kable(align = c("l", rep("r", 4)))
 ```
 
-# How much of the year’s work falls in July and December?
+# How consistent is the annual pattern?
 
 ```{r}
 #| label: monthly-shares
@@ -652,11 +662,11 @@ profile <- history |>
   summarise(mean_share = mean(share_observed), .by = c(month, rush_period))
 ```
 
-How much of a year’s parliamentary business fits into those three December days? They accounted for **`r scales::percent(december$share_observed, accuracy = 0.1)`** of the `r scales::number(sum(current$decisions), accuracy = 1, big.mark = ",")` bills passed in 2026. July came second, with `r scales::number(current$decisions[current$month == 7], accuracy = 1, big.mark = ",")` bills.
+Those three sitting days in December accounted for **`r scales::percent(december$share_observed, accuracy = 0.1)`** of the `r scales::number(sum(current$decisions), accuracy = 1, big.mark = ",")` bills passed in 2026. July came second, with `r scales::number(current$decisions[current$month == 7], accuracy = 1, big.mark = ",")` bills.
 
 Across 1997–2025, the Nationalrat passed `r scales::number(sum(history$decisions), accuracy = 1, big.mark = ",")` bills in this dataset. In the average year, June and July together accounted for **`r scales::percent(sum(profile$mean_share[profile$month %in% 6:7]), accuracy = 0.1)`** of bills passed, and November and December for **`r scales::percent(sum(profile$mean_share[profile$month %in% 11:12]), accuracy = 0.1)`**. I first calculate each month’s share of its own year’s output, then average the shares so that busy years carry the same weight as quieter ones.
 
-How consistently do July and December stand out? Each row below shows a year of bills passed, including months with none.
+The averages hide a good deal of variation. Read down the July and December columns, then look across the rows marked with an asterisk. In election years, the contrast between summer and autumn is particularly striking.
 
 ```{r}
 #| label: fig-bill-tiles
@@ -708,7 +718,9 @@ ggplot(tiles, aes(month, row, fill = decisions)) +
 
 # More sitting days or busier sitting days?
 
-I divide the number of bills passed each month by the number of distinct sitting days, including days when no bill passed. If two numbered sittings share a date, I count that day once. I include dates recorded in the votes as well, since a sitting can continue past midnight. This adds 17 April 1998, which the meeting list dates to the 16th.
+A busy December could simply mean more days in the chamber. To check, I divide the number of bills passed by the number of days the Nationalrat sat. I include days when no bill passed and count each date once, even if MPs held several sittings that day.[^calendar]
+
+[^calendar]: I also include dates recorded in the votes, since a sitting can continue past midnight. This adds 17 April 1998, which the meeting list dates to the 16th.
 
 ```{r}
 #| label: sitting-days
@@ -765,13 +777,17 @@ other_months <- filter(history, month != 12)
 other_rate <- sum(other_months$decisions) / sum(other_months$sitting_days)
 ```
 
-The Nationalrat sat on **`r december$sitting_days` days** in December 2026, close to the historical December average of `r scales::number(profile$mean_sitting_days[profile$month == 12], accuracy = 0.1)`. What stood out was the workload on those days. The Nationalrat passed **`r scales::number(december$per_sitting_day, accuracy = 0.1)` bills per day**.
+The Nationalrat sat on **`r december$sitting_days` days** in December 2026, close to the historical December average of `r scales::number(profile$mean_sitting_days[profile$month == 12], accuracy = 0.1)`. MPs passed **`r scales::number(december$per_sitting_day, accuracy = 0.1)` bills per day**.
 
-**December sittings were busier.** In 1997–2025, the Nationalrat passed `r scales::number(profile$per_sitting_day[profile$month == 12], accuracy = 0.1)` bills per sitting day in December, compared with `r scales::number(other_rate, accuracy = 0.1)` in the rest of the year.
+**MPs passed more than twice as many bills per sitting day in December as they did in the rest of the year.** In 1997–2025, the Nationalrat passed `r scales::number(profile$per_sitting_day[profile$month == 12], accuracy = 0.1)` bills per sitting day in December, compared with `r scales::number(other_rate, accuracy = 0.1)` in the rest of the year. July also stands out, with `r scales::number(profile$per_sitting_day[profile$month == 7], accuracy = 0.1)` bills per sitting day.
 
-# How long do sittings and speeches last?
+# Longer sittings or shorter speeches?
 
-For duration and speech counts I use regular and special sittings (`S` and `SO`), excluding short assignment sittings (`ZU`). The opening and closing times and the speech register come from Parliament’s sitting records. I split overnight sittings at midnight Vienna time and leave out days with incomplete clocks. For speech counts, I keep each numbered sitting intact. A register with no completed contributions counts as zero. A missing register contributes no observation.
+How do MPs fit so many votes into a sitting day? Do they stay longer, speak for less time, or both?
+
+The three panels below show how many hours the Nationalrat sat per day, how long a spoken contribution lasted and how many contributions MPs and other speakers made per sitting. The first two panels show medians and the third shows a mean. Each point summarises one calendar month in one year.[^registers]
+
+[^registers]: For duration and speech counts I use regular and special sittings (`S` and `SO`), excluding short assignment sittings (`ZU`). The opening and closing times and the speech register come from Parliament’s sitting records. I split overnight sittings at midnight Vienna time and leave out days with incomplete timing records. I count overlapping minutes only once. For speech counts, I keep each numbered sitting intact. A register with no completed contributions counts as zero. A missing register contributes no observation.
 
 ```{r}
 #| label: sitting-registers
@@ -836,8 +852,6 @@ lengths_by_month <- talks |>
   summarise(median_speech_minutes = median(minutes), .by = c(year, month))
 
 ```
-
-For the duration panel I split each interval into calendar days before adding up the hours. This also lets me count overlapping minutes only once.
 
 ```{r}
 #| label: sitting-hours
@@ -964,10 +978,20 @@ ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
   ))
 ```
 
+Look first at the top and bottom panels. In July and December, sitting days tend to last longer and sittings tend to include more contributions. In the middle panel, the difference is smaller. A typical contribution in those two months lasts about four minutes, slightly less than in most other months.
+
 Across the three regular sittings on 9–11 December 2026, the median sitting day lasted **`r scales::number(december_2026$median_hours, accuracy = 0.1)` hours**. The median contribution lasted **`r scales::number(december_2026$median_speech_minutes, accuracy = 0.1)` minutes**, and each sitting averaged **`r scales::number(december_2026$mean_contributions, accuracy = 0.1)` contributions**.
 
-The boxes give each year from 1997 to 2025 equal weight. Each box spans the middle half of the yearly values, and the whiskers reach the furthest observations within 1.5 interquartile ranges of the quartiles. August has very few sittings, so its boxes tell us little about a typical year.
+Those figures cover the entire sitting, including business unrelated to legislation. Dividing the hours by the number of bills would give a misleading impression of how much debate each bill received.[^boxes]
+
+[^boxes]: The boxes give each year with observations for that month from 1997 to 2025 equal weight. Each box spans the middle half of the yearly values, and the whiskers reach the furthest observations within 1.5 interquartile ranges of the quartiles. August has very few sittings, so its boxes tell us little about a typical year.
 
 # Conclusion
 
-July and December stand out even after accounting for the number of sitting days. Government submissions tend to peak a month earlier. A busy voting day tells us little about the time spent on a bill. The two dates in the initiative table let us measure elapsed days. They cannot tell us how much scrutiny a bill received.
+There is a legislative Christmas rush in Austria. There’s a summer rush, too.
+
+What made December 2026 unusual was the size of the peak. Only three of the previous 29 Decembers were busier. The timing was familiar. July and December stand out even after allowing for how often the Nationalrat sits.
+
+The first signs of that rhythm appear in the government’s submissions, which peak in June and November. And the clearest exception comes in election years. July remains busy, but by December the usual surge in votes has largely disappeared.
+
+One question still interests me. Do bills passed just before a recess make their way through Parliament faster? We now have the tabling date and the third-reading date for each successful initiative, so we can compare elapsed times in a follow-up post. How closely MPs scrutinised those bills is a different question.
