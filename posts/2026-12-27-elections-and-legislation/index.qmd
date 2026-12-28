@@ -116,11 +116,11 @@ theme_seasonality <- function() {
 #| code-summary: "Read the three tables and check the election totals"
 summary_dir <- here::here("posts", "2026-12-12-legal-seasonality", "summary")
 read_summary <- function(name) {
-  read_tsv(file.path(summary_dir, name), show_col_types = FALSE)
+  nanoparquet::read_parquet(file.path(summary_dir, name))
 }
-comparison <- read_summary("monthly-counts.tsv")
-monthly <- read_summary("election-origins.tsv")
-terms <- read_summary("terms.tsv")
+comparison <- read_summary("monthly-counts.parquet")
+monthly <- read_summary("election-origins.parquet")
+terms <- read_summary("terms.parquet")
 history <- filter(comparison, year < 2026)
 profile_decembers <- filter(history, month == 12)
 election_years <- unique(history$year[history$election_year])

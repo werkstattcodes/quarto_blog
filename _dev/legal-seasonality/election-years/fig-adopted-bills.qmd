@@ -1,0 +1,93 @@
+﻿Look at the red circles in the December column. They mark the eight [Nationalrat election years](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html) in the comparison.[^elections]
+
+[^elections]: For the eight elections between 1997 and 2025, the new Nationalrat first sat in the same calendar year as the election. That lets me identify election years from `get_legis_periods()`. The term that began in January 1996 followed the December 1995 election.
+
+```{r}
+#| label: fig-adopted-bills
+#| fig-width: 8.6
+#| fig-height: 5.4
+#| fig-cap: "Each circle shows the monthly count of federal bills passed in third reading. The year above each month marks its highest count."
+#| fig-alt: "Red circles mark election years. December counts are generally lower in election years. Yellow circles show 2026, with 42 bills passed in December."
+#| code-summary: "Graph: monthly bills passed"
+decision_points <- comparison |>
+  mutate(value = decisions) |>
+  mutate(
+    year_type = factor(case_when(
+      year == 2026 ~ "2026",
+      year %in% election_years ~ "Nationalrat election year",
+      TRUE ~ "Other years"
+    ), levels = c("Other years", "Nationalrat election year", "2026"))
+  ) |>
+  mutate(
+    # Spread equal counts across their side of the month, especially at zero.
+    offset = if (n() > 1) {
+      seq(.11, .38, length.out = n())[row_number(year)]
+    } else {
+      .13 + (year %% 5) * .045
+    },
+    x = case_when(
+      year == 2026 ~ month,
+      year %in% election_years ~ month - offset,
+      TRUE ~ month + offset
+    ),
+    .by = c(month, year_type, value, any_of("measure"))
+  )
+
+maxima <- decision_points |>
+  arrange(desc(year)) |>
+  slice_max(value, by = month, with_ties = FALSE)
+gap <- max(decision_points$value) * .06
+december_2026 <- decision_points |>
+  filter(year == 2026, month == 12) |>
+  mutate(label_x = x - .8, label_y = value + 12)
+
+chart <- ggplot(filter(decision_points, year < 2026), aes(month, value, group = month)) +
+  geom_boxplot(
+    fill = NA, width = .56, linewidth = .45,
+    outlier.shape = NA, na.rm = TRUE
+  ) +
+  geom_segment(
+    data = december_2026, aes(x = x, xend = label_x, yend = label_y),
+    colour = "#6C7E8F", linewidth = .3
+  ) +
+  geom_text(
+    data = december_2026,
+    aes(x = label_x, y = label_y, label = str_c("Dec 2026 · ", value, " bills")),
+    hjust = 1, nudge_x = -.08, colour = "#18334B", size = 3.4, fontface = "bold"
+  ) +
+  geom_point(
+    data = decision_points, aes(x = x, colour = year_type, shape = year_type, size = year_type),
+    fill = "#FFD044", stroke = .65, na.rm = TRUE
+  ) +
+  geom_segment(
+    data = maxima, aes(x = x, xend = x, yend = value + gap * .6),
+    colour = "#6C7E8F", linewidth = .32
+  ) +
+  geom_text(
+    data = maxima, aes(x = x, y = value + gap, label = year),
+    colour = "#18334B", size = 3.2, fontface = "plain"
+  ) +
+  scale_colour_manual(NULL, values = c("#294C69", "#D43819", "#F5C400")) +
+  scale_shape_manual(NULL, values = c(16, 16, 16)) +
+  scale_size_manual(NULL, values = c(1.6, 2, 2)) +
+  scale_x_continuous(
+    breaks = 1:12,
+    labels = lubridate::month(1:12, label = TRUE, locale = "C")
+  ) +
+  scale_y_continuous(expand = expansion(mult = c(.065, .08))) +
+  labs(x = NULL, y = NULL) +
+  theme_seasonality() +
+  theme(legend.margin = margin(0, 0, 0, 0)) +
+  labs(
+    title = "When does the Nationalrat pass bills?",
+    y = "Bills passed per month"
+  ) +
+  labs(caption = str_c(
+    "Successful third readings of government (RV), MP (A) and committee bills (BUA).",
+    "Boxes and circles cover 1997–2025. Years mark monthly maxima.",
+    caption_base(),
+    sep = "\n"
+  ))
+
+save_figure(chart, "fig-adopted-bills-1.png", height = 5.4)
+```

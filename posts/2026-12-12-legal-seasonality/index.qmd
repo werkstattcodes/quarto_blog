@@ -109,7 +109,8 @@ I want to know when bills reach Parliament and when MPs pass them. I keep both d
 ```{mermaid}
 %%| label: fig-workflow
 %%| echo: false
-%%| fig-width: 6.5
+%%| fig-width: 4.9
+%%| fig-align: center
 %%| fig-cap: "From the three types of initiative to the monthly charts."
 flowchart TD
   A["<b>get_items()</b><br/>Government (RV), MPs (A), committees (BUA)"] --> B["One row per initiative<br/>Date tabled"]
@@ -294,7 +295,7 @@ I count each initiative once, even when it leads to more than one vote. For exam
 
 # When does the Nationalrat pass bills?
 
-For each month, I count how many bills passed their third reading. If none passed, I record a zero. Leaving those months out would make quiet periods look busier than they were. The heatmap includes the partial year 1996. For the boxplots I use the 29 complete years from 1997 to 2025 and show 2026 separately.
+For each month, I count how many bills passed their third reading. If none passed, I record a zero. Leaving those months out would make quiet periods look busier than they were. The heatmap includes the partial year 1996. The boxplots below cover 1997 to 2026, with data through `r format(date_cut_off, "%d %B %Y")`.
 
 ```{r}
 #| label: monthly-counts
@@ -304,14 +305,6 @@ election_years <- periods |>
   filter(legis_period > 20) |>
   pull(date_start) |>
   year()
-
-meetings <- get_plenary_meetings(
-  institution = "NR",
-  legis_period = 20:28,
-  meeting_and_activities = "meetings"
-) |>
-  filter(!is.na(meeting_number), date <= date_cut_off)
-last_sitting <- max(meetings$date)
 
 monthly <- legislation |>
   pivot_longer(
@@ -349,11 +342,16 @@ bill_months <- monthly |>
   mutate(share_observed = decisions / sum(decisions), .by = year) |>
   arrange(period)
 
-history <- filter(bill_months, between(year, 1997, 2025))
-current <- filter(bill_months, year == 2026)
-comparison <- bind_rows(history, current)
-december <- filter(current, month == 12)
-profile_decembers <- filter(history, month == 12)
+history <- bill_months |>
+  filter(between(year, 1997, 2025))
+current <- bill_months |>
+  filter(year == 2026)
+comparison <- history |>
+  bind_rows(current)
+december <- current |>
+  filter(month == 12)
+profile_decembers <- comparison |>
+  filter(month == 12)
 stopifnot(
   sum(bill_months$decisions) == nrow(passed),
   sum(monthly$tabled) == nrow(bills)
@@ -377,24 +375,24 @@ summary_dir <- file.path(wd_post, "summary")
 dir.create(summary_dir, showWarnings = FALSE)
 comparison |>
   select(year, month, decisions, submitted, election_year) |>
-  write_tsv(file.path(summary_dir, "monthly-counts.tsv"))
+  nanoparquet::write_parquet(file.path(summary_dir, "monthly-counts.parquet"))
 monthly |>
   filter(year(period) %in% election_years) |>
   select(period, origin, passed) |>
   arrange(period, origin) |>
-  write_tsv(file.path(summary_dir, "election-origins.tsv"))
-write_tsv(terms, file.path(summary_dir, "terms.tsv"))
+  nanoparquet::write_parquet(file.path(summary_dir, "election-origins.parquet"))
+terms |>
+  nanoparquet::write_parquet(file.path(summary_dir, "terms.parquet"))
 ```
 
 ```{r}
 #| label: chart-caption
-#| code-summary: "Set the shared source, dates and author credit"
+#| code-summary: "Set the shared source, data cutoff and author credit"
 caption_base <- function(coverage = str_c(
-  "Last sitting ", format(last_sitting, "%d %b %Y"),
-  "  ·  Data as of ", format(date_cut_off, "%d %b %Y")
+  "Data as of ", format(date_cut_off, "%d %b %Y")
 )) {
   str_c(
-    "Austrian Parliament via {ParlAT}  ·  ", coverage, "\n",
+    "Austrian Parliament via ParlAT package  ·  ", coverage, "\n",
     "Analysis by Roland Schmidt  |  @zoowalk.bsky.social  |  https://werk.statt.codes"
   )
 }
@@ -402,54 +400,70 @@ caption_base <- function(coverage = str_c(
 
 How unusual were those 42 bills? The median December saw **`r median(profile_decembers$decisions)` bills** pass. The record was `r max(profile_decembers$decisions)` in `r profile_decembers$year[which.max(profile_decembers$decisions)]`. So December 2026 was busy even by December standards. What surprised me more was the other end of the distribution. In several Decembers, MPs passed only four or five bills.
 
-Look at the red circles in the December column. They mark the eight [Nationalrat election years](https://www.bmi.gv.at/412/nationalratswahlen/historischer_rueckblick.html) in the comparison.[^elections]
-
-[^elections]: For the eight elections between 1997 and 2025, the new Nationalrat first sat in the same calendar year as the election. That lets me identify election years from `get_legis_periods()`. The term that began in January 1996 followed the December 1995 election.
+The bold number on each horizontal median line shows the monthly median across all 30 years. The yellow dots highlight 2026.
 
 ```{r}
 #| label: fig-adopted-bills
 #| fig-width: 8.6
 #| fig-height: 5.4
-#| fig-cap: "Each circle shows the monthly count of federal bills passed in third reading. The label marks the year with the highest count."
-#| fig-alt: "Red circles mark election years. December counts are generally lower in election years. Yellow circles show 2026."
+#| fig-cap: "Each circle shows the monthly count of government (RV), MP (A) and committee bills (BUA) passed at third reading. Bold numbers show monthly medians for 1997–2026. The year above each month marks its highest count."
+#| fig-alt: "Light grey dots show monthly counts from 1997 to 2025. Bold numbers inside the boxes show monthly medians. Yellow dots show 2026, with 42 bills passed in December."
 #| code-summary: "Graph: monthly bills passed"
+monthly_medians <- comparison |>
+  summarise(value = median(decisions), .by = month)
+
 decision_points <- comparison |>
-  mutate(value = decisions) |>
+  mutate(value = decisions, year_type = if_else(year == 2026, "2026", "1997–2025")) |>
   mutate(
-    year_type = factor(case_when(
-      year == 2026 ~ "2026",
-      year %in% election_years ~ "Nationalrat election year",
-      TRUE ~ "Other years"
-    ), levels = c("Other years", "Nationalrat election year", "2026"))
-  ) |>
-  mutate(
-    # Spread equal counts across their side of the month, especially at zero.
-    offset = if (n() > 1) {
-      seq(.11, .38, length.out = n())[row_number(year)]
+    # Spread ties and shift 2026 sideways where the median label would cover it.
+    x = month + if (first(year) == 2026) {
+      if_else(abs(value - monthly_medians$value[match(month, monthly_medians$month)]) < 3, .29, 0)
+    } else if (n() > 1) {
+      seq(-.19, .19, length.out = n())[row_number(year)]
     } else {
-      .13 + (year %% 5) * .045
+      (year %% 7 - 3) * .065
     },
-    x = case_when(
-      year == 2026 ~ month,
-      year %in% election_years ~ month - offset,
-      TRUE ~ month + offset
-    ),
-    .by = c(month, year_type, value, any_of("measure"))
+    .by = c(month, year_type, value)
   )
 
 maxima <- decision_points |>
   arrange(desc(year)) |>
   slice_max(value, by = month, with_ties = FALSE)
 gap <- max(decision_points$value) * .06
+december_2026 <- decision_points |>
+  filter(year == 2026, month == 12) |>
+  mutate(label_x = x - .8, label_y = value + 12)
 
-chart <- ggplot(filter(decision_points, year < 2026), aes(month, value, group = month)) +
+box_width <- .76
+chart <- ggplot(decision_points, aes(month, value, group = month)) +
+  geom_point(
+    data = arrange(decision_points, year), aes(x = x, colour = year_type, size = year_type),
+    alpha = .75, na.rm = TRUE
+  ) +
   geom_boxplot(
-    fill = NA, width = .56, linewidth = .45,
+    fill = NA, width = box_width, linewidth = .45,
     outlier.shape = NA, na.rm = TRUE
   ) +
-  geom_point(
-    data = decision_points, aes(x = x, colour = year_type, shape = year_type, size = year_type),
-    fill = "#FFD044", stroke = .65, na.rm = TRUE
+  geom_segment(
+    data = december_2026, aes(x = x, xend = label_x, yend = label_y),
+    colour = "#6C7E8F", linewidth = .3
+  ) +
+  geom_text(
+    data = december_2026,
+    aes(x = label_x, y = label_y, label = str_c("Dec 2026 · ", value, " bills")),
+    hjust = 1, nudge_x = -.08, colour = "#18334B", size = 3.4, fontface = "bold"
+  ) +
+  geom_segment(
+    data = monthly_medians,
+    aes(x = month - box_width / 2, xend = month + box_width / 2,
+        yend = value, linetype = "Median (1997–2026)"),
+    colour = "#333333", linewidth = .9
+  ) +
+  geom_label(
+    data = monthly_medians,
+    aes(label = value),
+    colour = "#18334B", size = 4.3, fontface = "bold",
+    fill = "white", linewidth = 0, label.padding = unit(.04, "lines")
   ) +
   geom_segment(
     data = maxima, aes(x = x, xend = x, yend = value + gap * .6),
@@ -457,29 +471,39 @@ chart <- ggplot(filter(decision_points, year < 2026), aes(month, value, group = 
   ) +
   geom_text(
     data = maxima, aes(x = x, y = value + gap, label = year),
-    colour = "#18334B", size = 3.2, fontface = "bold"
+    colour = "#18334B", size = 3.2, fontface = "plain"
   ) +
-  scale_colour_manual(NULL, values = c("#294C69", "#D43819", "#F5C400")) +
-  scale_shape_manual(NULL, values = c(16, 16, 16)) +
-  scale_size_manual(NULL, values = c(1.6, 2, 2)) +
+  scale_colour_manual(NULL, values = c("1997–2025" = "#B3BAC1", "2026" = "#F5C400")) +
+  scale_size_manual(NULL, values = c("1997–2025" = 1.8, "2026" = 2.4)) +
+  scale_linetype_manual(NULL, values = "solid") +
   scale_x_continuous(
     breaks = 1:12,
     labels = lubridate::month(1:12, label = TRUE, locale = "C")
   ) +
-  scale_y_continuous(expand = expansion(mult = c(.065, .08))) +
+  scale_y_continuous(expand = expansion(mult = c(.035, .08))) +
   labs(x = NULL, y = NULL) +
   theme_seasonality() +
-  theme(legend.margin = margin(0, 0, 0, 0)) +
-  labs(
-    title = "When does the Nationalrat pass bills?",
-    y = "Bills passed per month"
+  theme(
+    legend.position = "top",
+    legend.justification = "left",
+    legend.location = "plot",
+    plot.subtitle = ggtext::element_textbox_simple(
+      size = 10.5, hjust = 0, width = grid::unit(1, "npc"),
+      lineheight = 1.1, margin = margin(b = 6)
+    ),
+    legend.margin = margin(0, 0, 0, 0)
   ) +
-  labs(caption = str_c(
-    "Successful third readings of government (RV), MP (A) and committee bills (BUA).",
-    "Boxes and circles cover 1997–2025. Years mark monthly maxima.",
-    caption_base(),
-    sep = "\n"
-  ))
+  labs(
+    title = "Summer, Christmas and the Austrian Parliament’s rush to legislate",
+    subtitle = str_c(
+      "The number of bills passed at third reading peaks in July (median ",
+      monthly_medians$value[monthly_medians$month == 7], ") and December (median ",
+      monthly_medians$value[monthly_medians$month == 12], "). ",
+      "Each dot shows one month’s total across government (RV), MP (A) and committee bills (BUA). ",
+      "Bold numbers show monthly medians for 1997–2026. Years mark monthly maxima."
+    ),
+    caption = caption_base()
+  )
 
 save_figure(chart, "fig-adopted-bills-1.png", height = 5.4)
 ```
@@ -679,6 +703,13 @@ A busy December could simply mean more days in the chamber. To check, I divide t
 ```{r}
 #| label: sitting-days
 #| code-summary: "Count distinct sitting days, including sittings that span more than one day"
+meetings <- get_plenary_meetings(
+  institution = "NR",
+  legis_period = 20:28,
+  meeting_and_activities = "meetings"
+) |>
+  filter(!is.na(meeting_number), date <= date_cut_off)
+
 # A sitting can continue on a second or third day, sometimes in the next month.
 sitting_dates <- function(date, title) {
   dates <- str_extract(title, "\\b(?:vom|am) .*")
@@ -936,4 +967,4 @@ There is a legislative Christmas rush in Austria. There’s a summer rush, too.
 
 What made December 2026 unusual was the size of the peak. Only three of the previous 29 Decembers were busier. The timing was familiar. July and December stand out even after allowing for how often the Nationalrat sits.
 
-There’s one place where that rhythm breaks down. Look again at the red dots in December. Why did the Nationalrat pass so few bills at the end of those eight years? I follow that question in [When elections interrupt the legislative calendar](../2026-12-27-elections-and-legislation/index.qmd).
+There’s one place where that rhythm breaks down. Why did the Nationalrat pass so few bills in December in the eight election years between 1997 and 2025? I follow that question in [When elections interrupt the legislative calendar](../2026-12-27-elections-and-legislation/index.qmd).
