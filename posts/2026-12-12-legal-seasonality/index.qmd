@@ -23,22 +23,18 @@ knitr:
     fig.width: 7.5
 ---
 
-Reading [ORF’s account](https://orf.at/stories/3450726/) of the Austrian government’s *Herbst der Ergebnisse* (“autumn of results”), I was struck by how much of that autumn came down to three days in December. On 9 December 2026, [Chancellor Christian Stocker](https://www.bundeskanzleramt.gv.at/bundeskanzleramt/nachrichten-der-bundesregierung/2026/12/bundeskanzler-stocker-bundesregierung-hat-herbst-der-ergebnisse-geliefert.html) said the government had put **40 proposals** before Parliament for a vote that week.
+As the year drew to a close, Austria’s government promised a [*Herbst der Ergebnisse*](https://orf.at/stories/3450726/) (“autumn of results”) with a flurry of legislative proposals. On 9 December 2026, [Chancellor Christian Stocker](https://www.bundeskanzleramt.gv.at/bundeskanzleramt/nachrichten-der-bundesregierung/2026/12/bundeskanzler-stocker-bundesregierung-hat-herbst-der-ergebnisse-geliefert.html) announced that **40 government proposals** would come before Parliament for a vote that week.
 
-By the time the Nationalrat closed its [last scheduled sitting of the year](https://www.parlament.gv.at/aktuelles/mediathek/XXVIII/NRSITZ/114?DEBATTE=400) on 11 December, MPs had passed **42 bills in three days**. Of those, 26 came from the government, 11 from MPs and five from parliamentary committees.
+By the time the Nationalrat closed its [last scheduled sitting of the year](https://www.parlament.gv.at/aktuelles/mediathek/XXVIII/NRSITZ/114?DEBATTE=400) on 11 December, MPs had passed **42 bills in three days**.
+Forty-two bills in three days struck me as quite a lot. But was it? How does the legislative 'autum of results' of 2026 compare to other periods in the course of the year? And how does the latest legislative flurry compare to other years? This post looks at the timing of bills tabled and passed in the Nationalrat since 1996, when the Austrian Parliament first published its legislative data.
 
-The two figures count different things. Stocker was describing the government’s agenda for the week. I counted bills that passed their third reading, whoever introduced them. Matching the two would require checking the government’s list proposal by proposal.
-
-Forty-two bills in three days struck me as quite a lot. But was it?
-
-Does Austria’s Nationalrat regularly experience a legislative Christmas rush? And if so, does the same thing happen before the summer break?
 
 # Just the results, please {.unnumbered}
 
-- **July and December are the busiest months.** From 1997 to 2025, the Nationalrat passed a median of 31 bills in July and 32 in December.
+- **July and December are the busiest months.** From 1997 to 2026, the Nationalrat passed a median of 30.5 bills in July and 32 in December.
 - **December 2026 was unusually busy.** Only three of the previous 29 Decembers saw more bills pass. They were 2007, 2020 and 2021.
 - **December sitting days are busier.** The Nationalrat passed 9.7 bills per sitting day in December, compared with 4.1 during the rest of the year.
-- **Government submissions peak a month earlier.** The monthly medians were 14 bills in June and 18 in November.
+- **Government submissions peak a month earlier.** From 1997 to 2026, the monthly medians were 14.5 bills in June and 18 in November.
 
 :::: {.content-visible when-format="html"}
 ::: {layout-ncol="2"}
@@ -47,6 +43,8 @@ Does Austria’s Nationalrat regularly experience a legislative Christmas rush? 
 ![Government bills tabled each month](index_files/figure-html/fig-government-bills-1.png){group="seasonality_results"}
 
 ![Monthly counts by year](index_files/figure-html/fig-bill-tiles-1.png){group="seasonality_results"}
+
+![Monthly shares of each year’s total](index_files/figure-html/fig-bill-shares-1.png){group="seasonality_results"}
 
 ![Sitting hours, speech length and number of contributions](index_files/figure-html/fig-sitting-speeches-1.png){group="seasonality_results"}
 :::
@@ -403,102 +401,119 @@ How unusual were those 42 bills? The median December saw **`r median(profile_dec
 The bold number on each horizontal median line shows the monthly median across all 30 years. The yellow dots highlight 2026.
 
 ```{r}
+#| label: monthly-boxplot
+#| code-summary: "Draw monthly distributions, medians and the highlighted 2026 count"
+monthly_boxplot <- function(data, highlight_month, rise, offset = .8) {
+  points <- data |>
+    mutate(
+      year_type = if_else(year == 2026, "2026", "1997–2025"),
+      middle = median(value),
+      .by = month
+    ) |>
+    mutate(
+      # Spread ties and shift 2026 sideways where the median label would cover it.
+      x = month + if (first(year) == 2026) {
+        case_when(
+          abs(value - middle) >= 3 ~ 0,
+          middle >= 10 & middle %% 1 != 0 ~ .47,
+          TRUE ~ .29
+        )
+      } else if (n() > 1) {
+        seq(-.19, .19, length.out = n())[row_number(year)]
+      } else {
+        (year %% 7 - 3) * .065
+      },
+      .by = c(month, year_type, value)
+    )
+
+  monthly_medians <- points |>
+    distinct(month, value = middle)
+  maxima <- points |>
+    arrange(desc(year)) |>
+    slice_max(value, by = month, with_ties = FALSE)
+  gap <- max(points$value) * .06
+  highlight <- points |>
+    filter(year == 2026, month == highlight_month) |>
+    mutate(label_x = x - offset, label_y = value + rise)
+
+  box_width <- .76
+  ggplot(points, aes(month, value, group = month)) +
+    geom_point(
+      data = arrange(points, year), aes(x = x, colour = year_type, size = year_type),
+      alpha = .75, na.rm = TRUE
+    ) +
+    geom_boxplot(
+      fill = NA, width = box_width, linewidth = .45,
+      outlier.shape = NA, na.rm = TRUE
+    ) +
+    geom_segment(
+      data = highlight, aes(x = x, xend = label_x, yend = label_y),
+      colour = "#6C7E8F", linewidth = .3
+    ) +
+    geom_text(
+      data = highlight,
+      aes(x = label_x, y = label_y, label = str_c(month.abb[month], " 2026 · ", value, " bills")),
+      hjust = 1, nudge_x = -.08, colour = "#18334B", size = 3.4, fontface = "bold"
+    ) +
+    geom_segment(
+      data = monthly_medians,
+      aes(x = month - box_width / 2, xend = month + box_width / 2,
+          yend = value, linetype = "Median (1997–2026)"),
+      colour = "#333333", linewidth = .9
+    ) +
+    geom_label(
+      data = monthly_medians,
+      aes(label = value),
+      colour = "#18334B", size = 4.3, fontface = "bold",
+      fill = "white", linewidth = 0, label.padding = unit(.04, "lines")
+    ) +
+    geom_segment(
+      data = maxima, aes(x = x, xend = x, yend = value + gap * .6),
+      colour = "#6C7E8F", linewidth = .32
+    ) +
+    geom_text(
+      data = maxima, aes(x = x, y = value + gap, label = year),
+      colour = "#18334B", size = 3.2, fontface = "plain"
+    ) +
+    scale_colour_manual(NULL, values = c("1997–2025" = "#B3BAC1", "2026" = "#F5C400")) +
+    scale_size_manual(NULL, values = c("1997–2025" = 1.8, "2026" = 2.4)) +
+    scale_linetype_manual(NULL, values = "solid") +
+    scale_x_continuous(
+      breaks = 1:12,
+      labels = lubridate::month(1:12, label = TRUE, locale = "C")
+    ) +
+    scale_y_continuous(expand = expansion(mult = c(.035, .08))) +
+    labs(x = NULL, y = NULL) +
+    theme_seasonality() +
+    theme(
+      legend.position = "top",
+      legend.justification = "left",
+      legend.location = "plot",
+      plot.subtitle = ggtext::element_textbox_simple(
+        size = 10.5, hjust = 0, width = grid::unit(1, "npc"),
+        lineheight = 1.1, margin = margin(b = 6)
+      ),
+      legend.margin = margin(0, 0, 0, 0)
+    )
+}
+```
+
+```{r}
 #| label: fig-adopted-bills
 #| fig-width: 8.6
 #| fig-height: 5.4
 #| fig-cap: "Each circle shows the monthly count of government (RV), MP (A) and committee bills (BUA) passed at third reading. Bold numbers show monthly medians for 1997–2026. The year above each month marks its highest count."
 #| fig-alt: "Light grey dots show monthly counts from 1997 to 2025. Bold numbers inside the boxes show monthly medians. Yellow dots show 2026, with 42 bills passed in December."
 #| code-summary: "Graph: monthly bills passed"
-monthly_medians <- comparison |>
-  summarise(value = median(decisions), .by = month)
-
-decision_points <- comparison |>
-  mutate(value = decisions, year_type = if_else(year == 2026, "2026", "1997–2025")) |>
-  mutate(
-    # Spread ties and shift 2026 sideways where the median label would cover it.
-    x = month + if (first(year) == 2026) {
-      if_else(abs(value - monthly_medians$value[match(month, monthly_medians$month)]) < 3, .29, 0)
-    } else if (n() > 1) {
-      seq(-.19, .19, length.out = n())[row_number(year)]
-    } else {
-      (year %% 7 - 3) * .065
-    },
-    .by = c(month, year_type, value)
-  )
-
-maxima <- decision_points |>
-  arrange(desc(year)) |>
-  slice_max(value, by = month, with_ties = FALSE)
-gap <- max(decision_points$value) * .06
-december_2026 <- decision_points |>
-  filter(year == 2026, month == 12) |>
-  mutate(label_x = x - .8, label_y = value + 12)
-
-box_width <- .76
-chart <- ggplot(decision_points, aes(month, value, group = month)) +
-  geom_point(
-    data = arrange(decision_points, year), aes(x = x, colour = year_type, size = year_type),
-    alpha = .75, na.rm = TRUE
-  ) +
-  geom_boxplot(
-    fill = NA, width = box_width, linewidth = .45,
-    outlier.shape = NA, na.rm = TRUE
-  ) +
-  geom_segment(
-    data = december_2026, aes(x = x, xend = label_x, yend = label_y),
-    colour = "#6C7E8F", linewidth = .3
-  ) +
-  geom_text(
-    data = december_2026,
-    aes(x = label_x, y = label_y, label = str_c("Dec 2026 · ", value, " bills")),
-    hjust = 1, nudge_x = -.08, colour = "#18334B", size = 3.4, fontface = "bold"
-  ) +
-  geom_segment(
-    data = monthly_medians,
-    aes(x = month - box_width / 2, xend = month + box_width / 2,
-        yend = value, linetype = "Median (1997–2026)"),
-    colour = "#333333", linewidth = .9
-  ) +
-  geom_label(
-    data = monthly_medians,
-    aes(label = value),
-    colour = "#18334B", size = 4.3, fontface = "bold",
-    fill = "white", linewidth = 0, label.padding = unit(.04, "lines")
-  ) +
-  geom_segment(
-    data = maxima, aes(x = x, xend = x, yend = value + gap * .6),
-    colour = "#6C7E8F", linewidth = .32
-  ) +
-  geom_text(
-    data = maxima, aes(x = x, y = value + gap, label = year),
-    colour = "#18334B", size = 3.2, fontface = "plain"
-  ) +
-  scale_colour_manual(NULL, values = c("1997–2025" = "#B3BAC1", "2026" = "#F5C400")) +
-  scale_size_manual(NULL, values = c("1997–2025" = 1.8, "2026" = 2.4)) +
-  scale_linetype_manual(NULL, values = "solid") +
-  scale_x_continuous(
-    breaks = 1:12,
-    labels = lubridate::month(1:12, label = TRUE, locale = "C")
-  ) +
-  scale_y_continuous(expand = expansion(mult = c(.035, .08))) +
-  labs(x = NULL, y = NULL) +
-  theme_seasonality() +
-  theme(
-    legend.position = "top",
-    legend.justification = "left",
-    legend.location = "plot",
-    plot.subtitle = ggtext::element_textbox_simple(
-      size = 10.5, hjust = 0, width = grid::unit(1, "npc"),
-      lineheight = 1.1, margin = margin(b = 6)
-    ),
-    legend.margin = margin(0, 0, 0, 0)
-  ) +
+chart <- comparison |>
+  mutate(value = decisions) |>
+  monthly_boxplot(highlight_month = 12, rise = 12) +
   labs(
     title = "Summer, Christmas and the Austrian Parliament’s rush to legislate",
     subtitle = str_c(
       "The number of bills passed at third reading peaks in July (median ",
-      monthly_medians$value[monthly_medians$month == 7], ") and December (median ",
-      monthly_medians$value[monthly_medians$month == 12], "). ",
+      median(comparison$decisions[comparison$month == 7]), ") and December (median ",
+      median(comparison$decisions[comparison$month == 12]), "). ",
       "Each dot shows one month’s total across government (RV), MP (A) and committee bills (BUA). ",
       "Bold numbers show monthly medians for 1997–2026. Years mark monthly maxima."
     ),
@@ -530,76 +545,24 @@ A ministry can draft a proposal (*Ministerialentwurf*). It enters the submission
 #| label: fig-government-bills
 #| fig-width: 8.6
 #| fig-height: 5.4
-#| fig-cap: "Government bills (RV, Regierungsvorlagen) by month of receipt in the Nationalrat, regardless of whether they later passed. Years mark monthly maxima."
-#| fig-alt: "Government submissions generally peak in June and November. The red election-year circles sit near zero in November. The yellow circle for November 2026 marks 27 bills."
+#| fig-cap: "Government bills (RV, Regierungsvorlagen) by month of receipt in the Nationalrat, regardless of whether they later passed. Bold numbers show the monthly medians for 1997–2026. Years mark monthly maxima."
+#| fig-alt: "Government submissions generally peak in June and November. Bold numbers show the monthly medians for 1997–2026. The yellow circle for November 2026 marks 27 bills."
 #| code-summary: "Graph: government bills by month of receipt"
-bill_points <- comparison |>
+chart <- comparison |>
   mutate(value = submitted) |>
-  mutate(
-    year_type = factor(case_when(
-      year == 2026 ~ "2026",
-      year %in% election_years ~ "Nationalrat election year",
-      TRUE ~ "Other years"
-    ), levels = c("Other years", "Nationalrat election year", "2026"))
-  ) |>
-  mutate(
-    # Spread equal counts across their side of the month, especially at zero.
-    offset = if (n() > 1) {
-      seq(.11, .38, length.out = n())[row_number(year)]
-    } else {
-      .13 + (year %% 5) * .045
-    },
-    x = case_when(
-      year == 2026 ~ month,
-      year %in% election_years ~ month - offset,
-      TRUE ~ month + offset
-    ),
-    .by = c(month, year_type, value, any_of("measure"))
-  )
-
-maxima <- bill_points |>
-  arrange(desc(year)) |>
-  slice_max(value, by = month, with_ties = FALSE)
-gap <- max(bill_points$value) * .06
-
-chart <- ggplot(filter(bill_points, year < 2026), aes(month, value, group = month)) +
-  geom_boxplot(
-    fill = NA, width = .56, linewidth = .45,
-    outlier.shape = NA, na.rm = TRUE
-  ) +
-  geom_point(
-    data = bill_points, aes(x = x, colour = year_type, shape = year_type, size = year_type),
-    fill = "#FFD044", stroke = .65, na.rm = TRUE
-  ) +
-  geom_segment(
-    data = maxima, aes(x = x, xend = x, yend = value + gap * .6),
-    colour = "#6C7E8F", linewidth = .32
-  ) +
-  geom_text(
-    data = maxima, aes(x = x, y = value + gap, label = year),
-    colour = "#18334B", size = 3.2, fontface = "bold"
-  ) +
-  scale_colour_manual(NULL, values = c("#294C69", "#D43819", "#F5C400")) +
-  scale_shape_manual(NULL, values = c(16, 16, 16)) +
-  scale_size_manual(NULL, values = c(1.6, 2, 2)) +
-  scale_x_continuous(
-    breaks = 1:12,
-    labels = lubridate::month(1:12, label = TRUE, locale = "C")
-  ) +
-  scale_y_continuous(expand = expansion(mult = c(.065, .08))) +
-  labs(x = NULL, y = NULL) +
-  theme_seasonality() +
-  theme(legend.margin = margin(0, 0, 0, 0)) +
+  monthly_boxplot(highlight_month = 11, rise = 10, offset = .45) +
   labs(
-    title = "When does the government submit bills to the Nationalrat?",
-    y = "Government bills submitted per month"
-  ) +
-  labs(caption = str_c(
-    "Government bills (RV, Regierungsvorlagen) by date of receipt in the Nationalrat, regardless of outcome.",
-    "Years mark monthly maxima.",
-    caption_base(str_c("Bills received through ", format(date_cut_off, "%d %b %Y"))),
-    sep = "\n"
-  ))
+    title = "When does the Austrian government submit bills to Parliament?",
+    subtitle = str_c(
+      "Government submissions peak in June (median ",
+      median(comparison$submitted[comparison$month == 6]), ") and November (median ",
+      median(comparison$submitted[comparison$month == 11]), "). ",
+      "Each dot counts government bills (RV) received by the Nationalrat that month, ",
+      "whether or not they later passed. Bold numbers show monthly medians for 1997–2026. ",
+      "Years mark monthly maxima."
+    ),
+    caption = caption_base()
+  )
 
 save_figure(chart, "fig-government-bills-1.png", height = 5.4)
 ```
@@ -644,20 +607,18 @@ Across 1997–2025, the Nationalrat passed `r scales::number(sum(history$decisio
 
 The averages hide a good deal of variation. Read down the July and December columns, then look across the rows marked with an asterisk. In election years, the contrast between summer and autumn is particularly striking.
 
+Switch to **Relative frequency** to see how much each month contributed to its year's total. Each row adds up to 100% before rounding. For 1996 and 2026, the totals cover only the observed part of the year.
+
 ```{r}
-#| label: fig-bill-tiles
-#| fig-width: 8.6
-#| fig-height: 10.5
-#| fig-cap: "Federal bills passed by month of third reading. Each tile shows the count, including zero months."
-#| fig-alt: "July and December often have the highest counts. Election years have few December bills. December 2026 has 42 bills."
-#| code-summary: "Graph: monthly bill counts by year"
+#| label: bill-tile-layout
+#| code-summary: "Set up both monthly heatmaps"
 tiles <- bill_months |>
   mutate(
     row = paste0(year, if_else(year %in% election_years, " *", "")),
     row = fct_rev(fct_inorder(row))
   )
 
-chart <- ggplot(tiles, aes(month, row, fill = decisions)) +
+tile_chart <- ggplot(tiles, aes(month, row)) +
   geom_tile(colour = "white", linewidth = .45) +
   geom_tile(
     data = filter(tiles, year == 2026, month == 12),
@@ -666,13 +627,8 @@ chart <- ggplot(tiles, aes(month, row, fill = decisions)) +
     width = .95,
     height = .93
   ) +
-  geom_text(aes(label = decisions, colour = decisions >= 40), size = 3.2) +
   scale_colour_manual(
     values = c("FALSE" = "#172A3C", "TRUE" = "white"),
-    guide = "none"
-  ) +
-  scale_fill_gradientn(
-    colours = c("#F4F7F9", "#A9CFD0", "#367774", "#164E52"),
     guide = "none"
   ) +
   scale_x_continuous(
@@ -683,16 +639,65 @@ chart <- ggplot(tiles, aes(month, row, fill = decisions)) +
   scale_y_discrete(expand = expansion(add = .5)) +
   labs(
     title = "When does the Nationalrat pass bills?",
-    subtitle = "Bills passed in third reading, from government, MPs and committees. Asterisks mark election years.",
     x = NULL,
     y = NULL
   ) +
   theme_seasonality() +
   theme(panel.grid = element_blank()) +
   labs(caption = caption_base())
+```
+
+::: {#bill-frequency-views .panel-tabset}
+
+## Absolute frequency
+
+```{r}
+#| label: fig-bill-tiles
+#| fig-width: 8.6
+#| fig-height: 10.5
+#| fig-cap: "Federal bills passed by month of third reading. Each tile shows the count, including zero months."
+#| fig-alt: "July and December often have the highest counts. Election years have few December bills. December 2026 has 42 bills."
+#| code-summary: "Graph: monthly bill counts by year"
+chart <- tile_chart +
+  aes(fill = decisions) +
+  scale_fill_gradientn(
+    colours = c("#F4F7F9", "#A9CFD0", "#367774", "#164E52"),
+    guide = "none"
+  ) +
+  geom_text(aes(label = decisions, colour = decisions >= 40), size = 3.2) +
+  labs(subtitle = "Bills passed in third reading, from government, MPs and committees. Asterisks mark election years.")
 
 save_figure(chart, "fig-bill-tiles-1.png", height = 10.5)
 ```
+
+## Relative frequency
+
+```{r}
+#| label: fig-bill-shares
+#| fig-width: 8.6
+#| fig-height: 10.5
+#| fig-cap: "Each percentage is the month's bill count divided by the total for that year. Rounding can make the displayed percentages sum to slightly more or less than 100%."
+#| fig-alt: "Each row shows the monthly distribution of bills passed in one year. July and December often account for the largest shares, while August is usually zero."
+#| code-summary: "Graph: each month's share of the annual total"
+chart <- tile_chart +
+  aes(fill = share_observed) +
+  scale_fill_gradientn(
+    colours = c("#F8F6FC", "#D1BFEA", "#8053AD", "#411969"),
+    guide = "none"
+  ) +
+  geom_text(
+    aes(
+      label = scales::percent(share_observed, accuracy = 0.1),
+      colour = share_observed >= .56 * max(share_observed)
+    ),
+    size = 3
+  ) +
+  labs(subtitle = "Monthly share of all bills passed that year. Asterisks mark election years.")
+
+save_figure(chart, "fig-bill-shares-1.png", height = 10.5)
+```
+
+:::
 
 # More sitting days or busier sitting days?
 
