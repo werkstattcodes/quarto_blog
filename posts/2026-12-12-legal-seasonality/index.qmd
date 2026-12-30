@@ -7,7 +7,7 @@ categories:
   - Austria
   - parliament
   - ParlAT
-draft: true
+draft: false
 mermaid-format: png
 execute:
   freeze: false
@@ -23,10 +23,12 @@ knitr:
     fig.width: 7.5
 ---
 
-As the year drew to a close, Austria’s government promised a [*Herbst der Ergebnisse*](https://orf.at/stories/3450726/) (“autumn of results”) with a flurry of legislative proposals. On 9 December 2026, [Chancellor Christian Stocker](https://www.bundeskanzleramt.gv.at/bundeskanzleramt/nachrichten-der-bundesregierung/2026/12/bundeskanzler-stocker-bundesregierung-hat-herbst-der-ergebnisse-geliefert.html) announced that **40 government proposals** would come before Parliament for a vote that week.
+As the year drew to a close, Austria’s government promised a [*Herbst der Ergebnisse*](https://orf.at/stories/3450726/) (“autumn of results”) in which it would deliver on its promises by filing legislation and seeing it through Parliament. On 9 December 2026, [Chancellor Christian Stocker](https://www.bundeskanzleramt.gv.at/bundeskanzleramt/nachrichten-der-bundesregierung/2026/12/bundeskanzler-stocker-bundesregierung-hat-herbst-der-ergebnisse-geliefert.html) announced that **40 proposals** would come before Parliament for a vote that week.
 
-By the time the Nationalrat closed its [last scheduled sitting of the year](https://www.parlament.gv.at/aktuelles/mediathek/XXVIII/NRSITZ/114?DEBATTE=400) on 11 December, MPs had passed **42 bills in three days**.
-Forty-two bills in three days struck me as quite a lot. But was it? How does the legislative 'autum of results' of 2026 compare to other periods in the course of the year? And how does the latest legislative flurry compare to other years? This post looks at the timing of bills tabled and passed in the Nationalrat since 1996, when the Austrian Parliament first published its legislative data.
+And indeed, by the time the Nationalrat closed its [last scheduled sitting of the year](https://www.parlament.gv.at/aktuelles/mediathek/XXVIII/NRSITZ/114?DEBATTE=400) on 11 December, MPs had passed **forty-two bills in three days**. 
+Forty-two bills in three days struck me as quite a lot. But was it? How does the legislative 'autumn of results' of 2026 compare to other periods in the course of the year? And how does the latest legislative flurry compare to other years? This post looks at the timing of bills tabled and passed in the Nationalrat since 1996, when the Austrian Parliament first published its legislative data. To do so, I will draw on the relevant functions of the [{ParlAT}](https://werkstattcodes.github.io/ParlAT/){target="_blank" rel="noopener"} package.
+
+If you have any question or feedback, feel free to reach out to me on [Bluesky](https://bsky.app/profile/zoowalk.bsky.social) or [Mastodon](https://mastodon.social/@zoowalk).
 
 
 # Just the results, please {.unnumbered}
@@ -52,6 +54,8 @@ Forty-two bills in three days struck me as quite a lot. But was it? How does the
 
 # Load packages
 
+To start with, let's load the necessary packages, define the cutoff date for the data, and set up the working directories for this post. I also define a helper function to save figures in the appropriate folder and specify a shared theme for the plots.
+
 ```{r}
 #| label: packages
 #| code-summary: "Load packages and set the cutoff date"
@@ -63,7 +67,8 @@ date_cut_off <- ymd("2026-12-23")
 
 ```{r}
 #| label: post-paths
-#| include: false
+#| code-summary: "Set up working directories and helper functions"
+#| include: true
 wd_post <- here::here("posts", "2026-12-12-legal-seasonality")
 dir.create(here::here(wd_post, "data"), showWarnings = FALSE)
 dir.create(here::here(wd_post, "figure"), showWarnings = FALSE)
@@ -102,14 +107,21 @@ theme_seasonality <- function() {
 
 # Get data
 
-I want to know when bills reach Parliament and when MPs pass them. I keep both dates on the same row so that a bill submitted in November and passed in December contributes to the right month in each series.
+<style>
+#fig-workflow img {
+  max-width: 100%;
+  height: auto !important;
+}
+</style>
 
+::: {.column-margin}
 ```{mermaid}
 %%| label: fig-workflow
 %%| echo: false
-%%| fig-width: 4.9
+%%| fig-width: 6.5
+%%| fig-alt: "ParlAT workflow linking bill submissions and third readings to monthly counts, sitting days and speeches."
 %%| fig-align: center
-%%| fig-cap: "From the three types of initiative to the monthly charts."
+%%| fig-cap: "From legislative initiatives to monthly charts. Click to enlarge."
 flowchart TD
   A["<b>get_items()</b><br/>Government (RV), MPs (A), committees (BUA)"] --> B["One row per initiative<br/>Date tabled"]
   B --> C["<b>get_item_details()</b><br/>Unnest stages and find a successful third reading"]
@@ -122,10 +134,13 @@ flowchart TD
   H --> J["<b>get_plenary_meeting_details()</b>"]
   J --> K(["Sitting hours and speeches"])
 ```
+:::
 
-## When was the bill tabled?
+To answer my question, I first will get a list of all bills within scope discussed in the plenary in the period from 1996 to today, that is the 20th legislative period (XX) to the current 28th legislative period (XXVIII). 
 
-The [government bill list](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/regierungsvorlagen) and [parliamentary motions](https://www.parlament.gv.at/recherchieren/open-data/daten-und-lizenz/antraege) cover the period I’m interested in, starting with the 20th legislative period (XX) on 15 January 1996. I use the date that `get_items()` returns for each initiative as its tabling date.
+Bills within scope are bills tabled by the government (Regierungsvorlagen), bills proposed by MPs (Selbständige Anträge) and bills proposed by parliamentary committees (Berichte und Anträge). This information will be retrieved by pertaining calls to ParlAT's `get_items()` function. 
+
+The resulting dataframe, however, does  not contain any info on the procedural history of the bills, i.e. whether the bills passed and became law. To get this information, each bill's procedural history needs to be retrieved. ParlAT's `get_item_details()` function is used to retrieve the procedural history of each bill. The function returns a list of stages for each bill, including the date and name of each stage. I will filter the stages to find the entry recording a successful third reading, which indicates that the bill was passed by the Nationalrat.
 
 | Who initiated the bill? | Parliamentary document | ParlAT selection |
 |:---|:---|:---|
@@ -133,31 +148,53 @@ The [government bill list](https://www.parlament.gv.at/recherchieren/open-data/d
 | Members of the Nationalrat | Selbständiger Antrag | `ANTR` with `A` |
 | Parliamentary committee | Bericht und Antrag | `ANTR` with `BUA` |
 
+## List of bills tabled 
+
 ```{r}
 #| label: initiatives
 #| code-summary: "Get government, MP and committee bills since the XX legislative period"
+#| eval: false
 government <- get_items(institution = "NR", legis_period = 20:28,
                         item = "RV", type_doc = "RV", echo = TRUE)
 
 parliamentary <- get_items(institution = "NR", legis_period = 20:28,
                            item = "ANTR", type_doc = c("A", "BUA"), echo = TRUE)
 
-bills <- bind_rows(government, parliamentary) |>
+bills <- government |>
+  bind_rows(parliamentary) |>
   filter(date <= date_cut_off) |>
   select(item_url, legis_period, origin = type_doc, title = subject,
          date_tabled = date) |>
   distinct(item_url, .keep_all = TRUE)
 ```
 
-## When did the Nationalrat pass it?
+```{r}
+#| include: false
+bills <- nanoparquet::read_parquet(here::here(wd_post, "data", "bills.parquet"))
+```
 
-I follow the approach in [Parliament’s analysis of legislative initiatives](https://www.parlament.gv.at/recherchieren/open-data/showcases/Welche-Gesetzesinitiativen-sind-erfolgreich). I count a bill as passed when the Nationalrat adopts it in third reading. This excludes other parliamentary decisions, such as the approval of international treaties.
+Below the first few rows of the bills table. Each row represents one initiative, with its URL, legislative period, origin, title and date tabled. Note that data does not contain any info on whether the bill was successfully passed or not. This information will be retrieved in the next step.
 
-For each initiative, I use `get_item_details()` to retrieve its procedural history. I request up to four histories at a time and save successful responses after each batch of 100 URLs. On the next run I can reuse those histories and retry any failures. I then look for the entry recording a successful third reading.
+```{r}
+#| label: bills-summary
+
+bills %>% head()
+```
+
+
+## Check for successful third readings
+
+For each initiative, I call `get_item_details()` with `stages = TRUE` to retrieve the name and date of each stage in its parliamentary history. I use the date of the successful third reading as the day the Nationalrat passed the bill.
+
+With `r nrow(bills)` initiatives to check, I use `purrr::in_parallel()` with four `mirai` workers to fetch up to four histories at a time. After each batch of 100 URLs, I cache the successful responses.
+
+`purrr::insistently()` retries failed requests. If a request still fails, `purrr::possibly()` returns `NULL`. I leave those URLs out of the cache so the next run picks them up again.
 
 ```{r}
 #| label: get-stages
 #| code-summary: "Define how to retrieve stages and retry failed requests"
+
+# Return one row per parliamentary stage for a single initiative, keeping only the date and name.
 get_stages <- function(url) {
   stages <- ParlAT::get_item_details(url, stages = TRUE, votes = FALSE) |>
     purrr::pluck("stages", 1)
@@ -166,71 +203,92 @@ get_stages <- function(url) {
   if (is.null(stages) || NROW(stages) == 0) {
     return(tibble::tibble(stage_date = character(), stage_name = character()))
   }
-  dplyr::select(stages, stage_date, stage_name)
+  stages |>
+    dplyr::select(stage_date, stage_name)
 }
 
+# Let map() fetch several initiatives' histories in parallel using mirai workers.
+# insistently: Each worker retries failed requests and returns NULL if all attempts fail,
+# so one failed URL won't interrupt the rest of the batch.
 get_stages_parallel <- purrr::in_parallel(
   function(url) {
-    fetch <- purrr::possibly(purrr::insistently(get_stages), otherwise = NULL)
+    fetch <- get_stages |>
+      purrr::insistently() |>
+      purrr::possibly(otherwise = NULL)
     fetch(url)
   },
+  # Give each worker access to our local get_stages() helper under the same name.
   get_stages = get_stages
 )
 ```
 
+The next code chunk sets up the caching.
+
 ```{r}
 #| label: cache-stages
-#| include: false
+#| include: true
+
+#define local cache directory and file for the stages of each bill
 cache_dir <- here::here(wd_post, "data", "cache")
 dir.create(cache_dir, showWarnings = FALSE)
 cache_file <- here::here(cache_dir, "stages.rds")
-refresh_current <- FALSE
+# Set to TRUE to retrieve the stages of all bills again.
+refresh_cache <- FALSE
 
+# Save the stages retrieved so far, so an interrupted run can resume from here.
+# Write to a temporary file first and then rename it to replace the old cache.
+# If saving fails midway, the previous cache file stays intact.
 save_checkpoint <- function(cache_stages, path) {
   tmp <- tempfile(tmpdir = dirname(path))
   on.exit(unlink(tmp))
-  saveRDS(cache_stages, tmp, compress = FALSE)
+  cache_stages |>
+    saveRDS(tmp, compress = FALSE)
   if (!file.rename(tmp, path)) stop("Could not replace ", path)
 }
 
-retrieve_stages <- function(bills, cache_file, refresh_current = FALSE, batch_size = 100L) {
-  cache_stages <- if (file.exists(cache_file)) readRDS(cache_file) else list()
-  if (refresh_current) {
-    current <- bills$item_url[bills$legis_period == "XXVIII"]
-    cache_stages <- cache_stages[!names(cache_stages) %in% current]
-  }
+retrieve_stages <- function(bills, cache_file, refresh_cache = FALSE, batch_size = 100L) {
+  cache_stages <- if (!refresh_cache && file.exists(cache_file)) readRDS(cache_file) else list()
 
-  missing_urls <- setdiff(bills$item_url, names(cache_stages))
+  missing_urls <- bills$item_url |>
+    setdiff(names(cache_stages))
   if (!length(missing_urls)) return(cache_stages)
 
-  batches <- split(missing_urls, ceiling(seq_along(missing_urls) / batch_size))
+  batches <- missing_urls |>
+    split(ceiling(seq_along(missing_urls) / batch_size))
   with(mirai::daemons(4, .compute = "bill-stages"), {
     for (i in seq_along(batches)) {
       message("Stage batch ", i, " of ", length(batches))
-      results <- map(set_names(batches[[i]]), get_stages_parallel, .progress = TRUE)
+      results <- batches[[i]] |>
+        set_names() |>
+        map(get_stages_parallel, .progress = TRUE)
       # Keep empty tables, but retry failed URLs on the next run.
-      cache_stages <- c(cache_stages, compact(results))
-      save_checkpoint(cache_stages, cache_file)
+      cache_stages <- cache_stages |>
+        c(results |> compact())
+      cache_stages |>
+        save_checkpoint(cache_file)
     }
     cache_stages
   })
 }
 
-cache_stages <- retrieve_stages(bills, cache_file, refresh_current)
+cache_stages <- bills |>
+  retrieve_stages(cache_file, refresh_cache)
 
 bill_stages <- bills |>
   mutate(
     stages = unname(cache_stages[item_url]),
-    stage_status = map_chr(stages, function(x) {
-      if (is.null(x)) return("error")
-      if (nrow(x) == 0) return("no stages")
-      "ok"
-    })
+    stage_status = stages |>
+      map_chr(function(x) {
+        if (is.null(x)) return("error")
+        if (nrow(x) == 0) return("no stages")
+        "ok"
+      })
   ) |>
   unnest(stages, keep_empty = TRUE,
          ptype = list(stages = tibble(stage_date = character(), stage_name = character())))
 
-nanoparquet::write_parquet(bill_stages, here::here(wd_post, "data", "bill_stages.parquet"))
+bill_stages |>
+  nanoparquet::write_parquet(here::here(wd_post, "data", "bill_stages.parquet"))
 ```
 
 ```{r}
@@ -437,9 +495,10 @@ monthly_boxplot <- function(data, highlight_month, rise, offset = .8) {
     mutate(label_x = x - offset, label_y = value + rise)
 
   box_width <- .76
-  ggplot(points, aes(month, value, group = month)) +
+  points |>
+    ggplot(aes(month, value, group = month)) +
     geom_point(
-      data = arrange(points, year), aes(x = x, colour = year_type, size = year_type),
+      data = points |> arrange(year), aes(x = x, colour = year_type, size = year_type),
       alpha = .75, na.rm = TRUE
     ) +
     geom_boxplot(
@@ -520,7 +579,8 @@ chart <- comparison |>
     caption = caption_base()
   )
 
-save_figure(chart, "fig-adopted-bills-1.png", height = 5.4)
+chart |>
+  save_figure("fig-adopted-bills-1.png", height = 5.4)
 ```
 
 # When does the government submit its bills?
@@ -564,7 +624,8 @@ chart <- comparison |>
     caption = caption_base()
   )
 
-save_figure(chart, "fig-government-bills-1.png", height = 5.4)
+chart |>
+  save_figure("fig-government-bills-1.png", height = 5.4)
 ```
 
 
@@ -618,10 +679,11 @@ tiles <- bill_months |>
     row = fct_rev(fct_inorder(row))
   )
 
-tile_chart <- ggplot(tiles, aes(month, row)) +
+tile_chart <- tiles |>
+  ggplot(aes(month, row)) +
   geom_tile(colour = "white", linewidth = .45) +
   geom_tile(
-    data = filter(tiles, year == 2026, month == 12),
+    data = tiles |> filter(year == 2026, month == 12),
     colour = "#FFD044",
     linewidth = 1.1,
     width = .95,
@@ -667,7 +729,8 @@ chart <- tile_chart +
   geom_text(aes(label = decisions, colour = decisions >= 40), size = 3.2) +
   labs(subtitle = "Bills passed in third reading, from government, MPs and committees. Asterisks mark election years.")
 
-save_figure(chart, "fig-bill-tiles-1.png", height = 10.5)
+chart |>
+  save_figure("fig-bill-tiles-1.png", height = 10.5)
 ```
 
 ## Relative frequency
@@ -694,7 +757,8 @@ chart <- tile_chart +
   ) +
   labs(subtitle = "Monthly share of all bills passed that year. Asterisks mark election years.")
 
-save_figure(chart, "fig-bill-shares-1.png", height = 10.5)
+chart |>
+  save_figure("fig-bill-shares-1.png", height = 10.5)
 ```
 
 :::
@@ -731,18 +795,14 @@ sitting_dates <- function(date, title) {
 }
 
 calendar_days <- meetings |>
-  transmute(date = map2(date, meeting_title, sitting_dates)) |>
+  transmute(date = date |> map2(meeting_title, sitting_dates)) |>
   unnest_longer(date) |>
-  bind_rows(transmute(passed, date = date_passed)) |>
+  bind_rows(passed |> transmute(date = date_passed)) |>
   distinct(date)
 bill_months <- bill_months |>
   left_join(
-    count(
-      calendar_days,
-      year = year(date),
-      month = month(date),
-      name = "sitting_days"
-    ),
+    calendar_days |>
+      count(year = year(date), month = month(date), name = "sitting_days"),
     by = c("year", "month")
   ) |>
   mutate(
@@ -754,16 +814,20 @@ bill_months <- bill_months |>
 ```{r}
 #| label: sitting-rates
 #| code-summary: "Compare bills passed per sitting day in December and other months"
-history <- filter(bill_months, between(year, 1997, 2025))
-current <- filter(bill_months, year == 2026)
-december <- filter(current, month == 12)
+history <- bill_months |>
+  filter(between(year, 1997, 2025))
+current <- bill_months |>
+  filter(year == 2026)
+december <- current |>
+  filter(month == 12)
 profile <- history |>
   summarise(
     mean_sitting_days = mean(sitting_days),
     per_sitting_day = sum(decisions) / sum(sitting_days),
     .by = month
   )
-other_months <- filter(history, month != 12)
+other_months <- history |>
+  filter(month != 12)
 other_rate <- sum(other_months$decisions) / sum(other_months$sitting_days)
 ```
 
@@ -784,30 +848,29 @@ The three panels below show how many hours the Nationalrat sat per day, how long
 #| code-summary: Show the sitting and speech queries
 sessions <- meetings |> filter(meeting_type %in% c("S", "SO"))
 urls <- sessions$meeting_url
-bounds <- map(
-  urls,
-  insistently(get_plenary_meeting_details),
-  .progress = TRUE
-) |>
+bounds <- urls |>
+  map(insistently(get_plenary_meeting_details), .progress = TRUE) |>
   list_rbind()
-speeches <- map(
-  urls,
-  insistently(get_plenary_meeting_details),
-  details_on = "speakers",
-  .progress = TRUE
-) |>
+speeches <- urls |>
+  map(
+    insistently(get_plenary_meeting_details),
+    details_on = "speakers",
+    .progress = TRUE
+  ) |>
   list_rbind() |>
   select(meeting_url, debate_id, speech_nr, status = speech_state, duration)
 
 # An empty speaker list can mean zero speeches or a missing register.
-empty <- setdiff(urls, speeches$meeting_url)
-missing <- keep(empty, function(url) {
-  record <- jsonlite::fromJSON(paste0(url, "?json=TRUE"))
-  !any(map_lgl(
-    record$content$past_debates,
-    ~ is.data.frame(.x) && nrow(.x) > 0
-  ))
-})
+empty <- urls |>
+  setdiff(speeches$meeting_url)
+missing <- empty |>
+  keep(function(url) {
+    record <- paste0(url, "?json=TRUE") |>
+      jsonlite::fromJSON()
+    !record$content$past_debates |>
+      map_lgl(~ is.data.frame(.x) && nrow(.x) > 0) |>
+      any()
+  })
 bounds <- bounds |>
   transmute(
     meeting_url,
@@ -834,7 +897,7 @@ talks <- speeches |>
   mutate(minutes = as.numeric(ms(duration)) / 60)
 
 frequency <- logs |>
-  left_join(count(talks, meeting_url), by = "meeting_url") |>
+  left_join(talks |> count(meeting_url), by = "meeting_url") |>
   summarise(mean_contributions = mean(coalesce(n, 0L)), .by = c(year, month))
 
 lengths_by_month <- talks |>
@@ -850,12 +913,12 @@ tz <- "Europe/Vienna"
 clocks <- sessions |>
   mutate(
     across(c(start, end), ~ force_tz(.x, tzone = tz)),
-    dates = map2(date, meeting_title, sitting_dates),
+    dates = date |> map2(meeting_title, sitting_dates),
     valid = end > start &
       end <= start + dhours(24) &
       as_date(start) == date &
-      map_vec(dates, max) <= as_date(end - 1),
-    dates = map2(dates, if_else(valid, as_date(end - 1), date), union)
+      dates |> map_vec(max) <= as_date(end - 1),
+    dates = dates |> map2(if_else(valid, as_date(end - 1), date), union)
   ) |>
   select(start, end, valid, dates) |>
   unnest_longer(dates, values_to = "day")
@@ -881,7 +944,8 @@ hours_by_month <- clocks |>
 simple_sittings <- list(hours_by_month, frequency, lengths_by_month) |>
   reduce(full_join, by = c("year", "month")) |>
   arrange(month, year)
-december_2026 <- filter(simple_sittings, year == 2026, month == 12)
+december_2026 <- simple_sittings |>
+  filter(year == 2026, month == 12)
 ```
 
 ```{r}
@@ -927,7 +991,9 @@ points <- simple_sittings |>
     .by = c(month, year_type, value, any_of("measure"))
   )
 
-chart <- ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
+chart <- points |>
+  filter(year < 2026) |>
+  ggplot(aes(month, value, group = month)) +
   geom_boxplot(
     fill = NA, width = .56, linewidth = .45,
     outlier.shape = NA, na.rm = TRUE
@@ -955,7 +1021,8 @@ chart <- ggplot(filter(points, year < 2026), aes(month, value, group = month)) +
     sep = "\n"
   ))
 
-save_figure(chart, "fig-sitting-speeches-1.png", height = 6.7, width = 7.5)
+chart |>
+  save_figure("fig-sitting-speeches-1.png", height = 6.7, width = 7.5)
 ```
 
 Look first at the top and bottom panels. In July and December, sitting days tend to last longer and sittings tend to include more contributions. In the middle panel, the difference is smaller. A typical contribution in those two months lasts about four minutes, slightly less than in most other months.
