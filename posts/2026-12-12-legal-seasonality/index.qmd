@@ -105,6 +105,19 @@ theme_seasonality <- function() {
 }
 ```
 
+```{r}
+#| label: chart-caption
+#| code-summary: "Set the shared source, data cutoff and author credit"
+caption_base <- function(coverage = str_c(
+  "Data as of ", format(date_cut_off, "%d %b %Y")
+)) {
+  str_c(
+    "Austrian Parliament via ParlAT package  ·  ", coverage, "\n",
+    "Analysis by Roland Schmidt  |  @zoowalk.bsky.social  |  https://werk.statt.codes"
+  )
+}
+```
+
 # Get data
 
 <style>
@@ -186,9 +199,9 @@ bills %>% head()
 
 For each initiative, I call `get_item_details()` with `stages = TRUE` to retrieve the name and date of each stage in its parliamentary history. I use the date of the successful third reading as the day the Nationalrat passed the bill.
 
-With `r nrow(bills)` initiatives to check, I use `purrr::in_parallel()` with four `mirai` workers to fetch up to four histories at a time. After each batch of 100 URLs, I cache the successful responses.
+With `r nrow(bills)` initiatives to check, I use `purrr::in_parallel()` with four `mirai` workers to fetch up to four histories at a time. `memoise::memoise()` saves each successful response to disk, so the next run only downloads what is missing.
 
-`purrr::insistently()` retries failed requests. If a request still fails, `purrr::possibly()` returns `NULL`. I leave those URLs out of the cache so the next run picks them up again.
+`purrr::insistently()` retries failed requests. If a request still fails, `purrr::possibly()` returns `NULL`. Failed requests are not cached, so the next run picks them up again.
 
 ```{r}
 #| label: get-stages
@@ -207,101 +220,95 @@ get_stages <- function(url) {
     dplyr::select(stage_date, stage_name)
 }
 
-# Let map() fetch several initiatives' histories in parallel using mirai workers.
-# insistently: Each worker retries failed requests and returns NULL if all attempts fail,
-# so one failed URL won't interrupt the rest of the batch.
-get_stages_parallel <- purrr::in_parallel(
-  function(url) {
-    fetch <- get_stages |>
-      purrr::insistently() |>
-      purrr::possibly(otherwise = NULL)
-    fetch(url)
-  },
-  # Give each worker access to our local get_stages() helper under the same name.
-  get_stages = get_stages
-)
 ```
 
 The next code chunk sets up the caching.
 
 ```{r}
 #| label: cache-stages
-#| include: true
+#| code-summary: "Cache the stages on disk and prepare the parallel retrieval"
 
-#define local cache directory and file for the stages of each bill
-cache_dir <- here::here(wd_post, "data", "cache")
-dir.create(cache_dir, showWarnings = FALSE)
-cache_file <- here::here(cache_dir, "stages.rds")
-# Set to TRUE to retrieve the stages of all bills again.
+# Store the stages of each bill as a separate file in a local cache directory.
+cache_dir <- here::here(wd_post, "data", "cache", "stages")
+
+# Set to TRUE to empty the cache and retrieve the stages of all bills again.
 refresh_cache <- FALSE
+if (refresh_cache) cachem::cache_disk(cache_dir)$reset()
 
-# Save the stages retrieved so far, so an interrupted run can resume from here.
-# Write to a temporary file first and then rename it to replace the old cache.
-# If saving fails midway, the previous cache file stays intact.
-save_checkpoint <- function(cache_stages, path) {
-  tmp <- tempfile(tmpdir = dirname(path))
-  on.exit(unlink(tmp))
-  cache_stages |>
-    saveRDS(tmp, compress = FALSE)
-  if (!file.rename(tmp, path)) stop("Could not replace ", path)
-}
+# Let map() fetch several initiatives' histories in parallel using mirai workers.
+get_stages_parallel <- purrr::in_parallel(
+  function(url) {
+    fetch <- get_stages |>
+      # Return the cached stages if the URL was retrieved before. Otherwise download and cache them.
+      # Changing the code of get_stages() also triggers a new download.
+      memoise::memoise(cache = cachem::cache_disk(cache_dir)) |>
+      # Retry failed requests and return NULL if all attempts fail,
+      # so one failed URL won't interrupt the rest.
+      purrr::insistently() |>
+      purrr::possibly(otherwise = NULL)
+    fetch(url)
+  },
+  # Give each worker access to our local helper and the cache directory under the same names.
+  get_stages = get_stages,
+  cache_dir = cache_dir
+)
+```
 
-retrieve_stages <- function(bills, cache_file, refresh_cache = FALSE, batch_size = 100L) {
-  cache_stages <- if (!refresh_cache && file.exists(cache_file)) readRDS(cache_file) else list()
+```{r}
+#| label: retrieve-stages
+#| code-summary: "Retrieve the stages of all bills and combine them with the bill data"
+# Load the stages from the cache and download any that are missing.
+# daemons(4) starts four parallel workers and daemons(0) stops them again.
+mirai::daemons(4)
+# Name each result after its URL and turn the list into a table with one row per bill.
+stages <- bills$item_url |>
+  set_names() |>
+  map(get_stages_parallel, .progress = TRUE) |>
+  enframe(name = "item_url", value = "stages")
+mirai::daemons(0)
 
-  missing_urls <- bills$item_url |>
-    setdiff(names(cache_stages))
-  if (!length(missing_urls)) return(cache_stages)
-
-  batches <- missing_urls |>
-    split(ceiling(seq_along(missing_urls) / batch_size))
-  with(mirai::daemons(4, .compute = "bill-stages"), {
-    for (i in seq_along(batches)) {
-      message("Stage batch ", i, " of ", length(batches))
-      results <- batches[[i]] |>
-        set_names() |>
-        map(get_stages_parallel, .progress = TRUE)
-      # Keep empty tables, but retry failed URLs on the next run.
-      cache_stages <- cache_stages |>
-        c(results |> compact())
-      cache_stages |>
-        save_checkpoint(cache_file)
-    }
-    cache_stages
-  })
-}
-
-cache_stages <- bills |>
-  retrieve_stages(cache_file, refresh_cache)
-
-bill_stages <- bills |>
+# Add the stages to the bills table. There is still one row per bill.
+bill_stages_nested <- bills |>
+  # Match the stages to the bills by URL. Each cell of the stages column holds a table of stages.
+  left_join(stages, by = join_by(item_url), relationship = "one-to-one") |>
   mutate(
-    stages = unname(cache_stages[item_url]),
+    # Record whether the retrieval failed, returned no stages or succeeded.
     stage_status = stages |>
       map_chr(function(x) {
         if (is.null(x)) return("error")
         if (nrow(x) == 0) return("no stages")
         "ok"
       })
-  ) |>
-  unnest(stages, keep_empty = TRUE,
-         ptype = list(stages = tibble(stage_date = character(), stage_name = character())))
-
-bill_stages |>
-  nanoparquet::write_parquet(here::here(wd_post, "data", "bill_stages.parquet"))
+  )
 ```
 
 ```{r}
-#| label: load-stages
-#| code-summary: "Load the stages and check retrieval status by initiative"
-bill_stages <- nanoparquet::read_parquet(here::here(wd_post, "data", "bill_stages.parquet"))
-stage_summary <- bill_stages |> distinct(item_url, stage_status)
-stage_summary |> count(stage_status)
+#| include: false
+
+# Save the nested table as an RDS file, since nanoparquet cannot write nested tables.
+bill_stages_nested |>
+  saveRDS(here::here(wd_post, "data", "bill_stages_nested.rds"))
+```
+
+```{r}
+#| include: false
+bill_stages_nested <- readRDS(here::here(wd_post, "data", "bill_stages_nested.rds"))
 ```
 
 ```{r}
 #| label: third-readings
-#| code-summary: "Find successful third readings and join the passage date back to each bill"
+#| code-summary: "Unnest the stages, find successful third readings and join the passage date back to each bill"
+# Expand the tables into rows. keep_empty retains bills without any stages, with NA as date and name.
+# ptype sets the column types, even where there are no stages to infer them from.
+bill_stages <- bill_stages_nested |>
+  tidyr::unnest(stages, keep_empty = TRUE,
+                ptype = list(stages = tibble(stage_date = character(), stage_name = character())))
+
+# Check the retrieval status by initiative.
+stage_summary <- bill_stages |> distinct(item_url, stage_status)
+stage_summary |> count(stage_status)
+
+# Keep the successful third readings and their dates.
 third_readings <- bill_stages |>
   filter(str_detect(
     str_squish(stage_name),
@@ -320,6 +327,7 @@ third_readings <- bill_stages |>
   ) |>
   filter(date_passed <= date_cut_off)
 
+# Join the retrieval status and passage date back to each bill.
 legislation <- bills |>
   left_join(stage_summary, by = "item_url", relationship = "one-to-one") |>
   left_join(third_readings, by = "item_url", relationship = "one-to-one") |>
@@ -345,6 +353,69 @@ legislation |>
   knitr::kable(col.names = c("Origin", "Tabled", "Passed"))
 ```
 
+@fig-origin-period in the margin breaks these numbers down by legislative period. Government bills almost always pass, while most MPs’ bills don’t. The 27th period (2019–2024) is an exception.[^mp-bills]
+
+```{r}
+#| label: fig-origin-period
+#| column: margin
+#| fig-width: 8.6
+#| fig-height: 5
+#| fig-cap: "Bills tabled and passed by legislative period and origin. Bills not passed include those still pending in the current period (XXVIII). Click to enlarge."
+#| fig-alt: "Stacked bars show bills passed, in a different colour for each of three origins, and bills not passed, in grey, for legislative periods XX to XXVIII. Nearly all government and committee bills pass, while most MP bills do not. MP bills peak in period XXVII, with 895 tabled and 483 passed."
+#| code-summary: "Graph: bills passed and not passed by legislative period and origin"
+outcomes <- legislation |>
+  mutate(
+    # Order the periods by their numeric value, not alphabetically.
+    period = fct_reorder(legis_period, as.integer(as.roman(legis_period))),
+    origin = factor(origin, levels = c("RV", "A", "BUA")),
+    # Passed bills take the colour of their origin. The first level is stacked on top.
+    outcome = if_else(is.na(date_passed), "Not passed", origin) |>
+      factor(levels = c("Not passed", "RV", "A", "BUA"))
+  ) |>
+  count(period, origin, outcome)
+
+chart <- outcomes |>
+  ggplot(aes(origin, n)) +
+  geom_col(aes(fill = outcome), width = .8, colour = "white", linewidth = .3) +
+  geom_text(
+    data = outcomes |> summarise(n = sum(n), .by = c(period, origin)),
+    aes(label = n), vjust = -.5, size = 2.9, colour = "#334155"
+  ) +
+  # One panel per legislative period, with its name above the three bars.
+  facet_grid(cols = vars(period)) +
+  scale_fill_manual(
+    NULL,
+    values = c(RV = "#294C69", A = "#40A99B", BUA = "#E8B34F", "Not passed" = "#D5DADF"),
+    breaks = c("RV", "A", "BUA", "Not passed"),
+    labels = c("Government bills passed (RV)", "MPs’ bills passed (A)",
+               "Committee bills passed (BUA)", "Not passed")
+  ) +
+  scale_y_continuous(expand = expansion(mult = c(0, .07))) +
+  labs(
+    title = "Government bills almost always pass, MPs’ bills mostly don’t",
+    subtitle = "Bills tabled by legislative period and origin. Numbers show all bills tabled.",
+    x = NULL,
+    y = NULL,
+    caption = caption_base()
+  ) +
+  theme_seasonality() +
+  theme(
+    legend.position = "top",
+    legend.justification = "left",
+    legend.location = "plot",
+    axis.text.x = element_text(size = 8),
+    strip.text = element_text(face = "bold", colour = "#172A3C"),
+    panel.spacing.x = unit(.5, "lines")
+  )
+
+chart |>
+  save_figure("fig-origin-period-1.png", height = 5)
+```
+
+[^mp-bills]: The 27th legislative period (XXVII) is the only one in which more of the bills passed came from MPs (483) than from the government (360), and [Parliament’s own review of the period](https://www.ots.at/presseaussendung/OTS_20240919_OTS0180/nationalrat-gesetzgebungsperiode-der-rekorde) reports the same numbers. These were rarely opposition initiatives. MPs of the two governing parties, ÖVP and Greens, jointly filed 441 of the 483 bills without any other party.
+
+    Why would a government leave it to its MPs to file bills? Bills from MPs can go straight to Parliament, without a ministerial draft or a public consultation. [Parliament’s research service](https://www.parlament.gv.at/aktuelles/news/Fachdossier-zeigt-Veraenderung-in-der-Gesetzgebung-unter-OeVP-und-Gruene) suspects that the shift began with the COVID-19 pandemic, when laws had to be passed quickly. But it outlasted the pandemic: in 2023 and 2024, the Nationalrat still passed more bills from MPs than from the government.
+
 I count each initiative once, even when it leads to more than one vote. For example, [one committee report](https://www.parlament.gv.at/gegenstand/XX/I/1530) led to two successful third readings on the same day. The figures cover the three routes listed above and exclude initiatives from the Bundesrat and other business such as the federal accounts.[^dates]
 
 [^dates]: Two older records need care. For [XX/I/367](https://www.parlament.gv.at/gegenstand/XX/I/367), Parliament dates the vote to 12 December 1996, a week earlier than the date returned by ParlAT. I use Parliament’s date. For [XX/I/1219](https://www.parlament.gv.at/gegenstand/XX/I/1219), the list date falls five days after the vote. I keep both dates as supplied and leave the elapsed time blank.
@@ -355,6 +426,8 @@ For each month, I count how many bills passed their third reading. If none passe
 
 ```{r}
 #| label: monthly-counts
+#| fig-width: 8.6
+#| fig-height: 5.4
 #| code-summary: "Count bills by origin and month, including months with no activity"
 periods <- get_legis_periods(legis_period = 20:28)
 election_years <- periods |>
@@ -362,6 +435,211 @@ election_years <- periods |>
   pull(date_start) |>
   year()
 
+monthly_passed <- legislation %>%
+  filter(!is.na(date_passed)) %>%
+  mutate(
+    year_passed = year(date_passed),
+    month_passed = month(date_passed)
+  ) %>%
+  count(year_passed, month_passed, name = "n_passed_month") %>%
+  complete(
+    year_passed = 1996:year(date_cut_off),
+    month_passed = 1:12,
+    fill = list(n_passed_month = 0L)
+  )
+
+passed_medians <- monthly_passed %>%
+  summarise(median_passed = median(n_passed_month), .by = month_passed)
+
+# Shift the 2026 dots to the right so that the median numbers don't cover them.
+passed_2026 <- monthly_passed %>%
+  filter(year_passed == 2026) %>%
+  mutate(x = month_passed + .29)
+december_2026 <- passed_2026 %>%
+  filter(month_passed == 12)
+
+monthly_passed %>%
+  ggplot()+
+  geom_point(
+    data=monthly_passed %>% filter(year_passed < 2026),
+    aes(x=month_passed, y=n_passed_month, colour="1996–2025"), alpha=.75, size=1.8,
+    position=position_jitter(width=.19, height=0, seed=1)
+  )+
+  geom_boxplot(aes(x=month_passed, y=n_passed_month, group=month_passed), fill="transparent", width=.76, linewidth=.45, outlier.shape=NA)+
+  geom_segment(
+    data=passed_medians,
+    aes(x=month_passed-.38, xend=month_passed+.38, y=median_passed, yend=median_passed, linetype="Median (1996–2026)"),
+    colour="#333333", linewidth=.9
+  )+
+  geom_segment(
+    data=december_2026,
+    aes(x=x, xend=x-1.1, y=n_passed_month, yend=n_passed_month+12),
+    colour="#6C7E8F", linewidth=.3
+  )+
+  geom_text(
+    data=december_2026,
+    aes(x=x-1.18, y=n_passed_month+12, label=str_c("Dec 2026 · ", n_passed_month, " bills")),
+    hjust=1, colour="#18334B", size=3.4, fontface="bold"
+  )+
+  geom_point(data=passed_2026, aes(x=x, y=n_passed_month, colour="2026"), size=2.4)+
+  # Label each month's highest count with its year. If years tie, show the latest one.
+  geom_text(
+    data=\(d) d %>%
+      arrange(desc(year_passed)) %>%
+      slice_max(n_passed_month, by=month_passed, with_ties=FALSE),
+    aes(x=month_passed, y=n_passed_month, label=year_passed),
+    vjust=-.9, colour="#18334B", size=3.2
+  )+
+  geom_label(
+    data=passed_medians, aes(x=month_passed, y=median_passed, label=median_passed),
+    colour="#18334B", size=4.3, fontface="bold",
+    fill="white", linewidth=0, label.padding=unit(.04, "lines")
+  )+
+  scale_colour_manual(NULL, values=c("1996–2025"="#B3BAC1", "2026"="#F5C400"))+
+  scale_linetype_manual(NULL, values="solid")+
+  scale_x_continuous(breaks=1:12, labels=lubridate::month(1:12, label=TRUE, locale="C"))+
+  scale_y_continuous(expand=expansion(mult=c(.02, .08)))+
+  labs(
+    title = "Summer, Christmas and the Austrian Parliament’s rush to legislate",
+    subtitle = str_c(
+      "The number of bills passed at third reading peaks in July (median ",
+      passed_medians$median_passed[passed_medians$month_passed == 7],
+      ") and December (median ",
+      passed_medians$median_passed[passed_medians$month_passed == 12], "). ",
+      "Each dot shows one month’s total across government (RV), MP (A) and committee bills (BUA). ",
+      "Bold numbers show monthly medians for 1996–2026. Years mark monthly maxima."
+    ),
+    caption = caption_base(),
+    x = NULL,
+    y = "Number of bills passed"
+  )+
+  theme_seasonality()+
+  theme(
+    axis.text.x = element_text(margin = margin(t = 0)),
+    legend.position = "top",
+    legend.justification = "left",
+    legend.location = "plot",
+    legend.margin = margin(0, 0, 0, 0),
+    plot.subtitle = ggtext::element_textbox_simple(
+      size = 10.5, hjust = 0, width = grid::unit(1, "npc"),
+      lineheight = 1.1, margin = margin(b = 6)
+    )
+  )
+```
+
+```{r}
+points <- monthly_passed %>%
+  filter(year_passed >= 1997) %>%
+  mutate(
+    year_type = if_else(year_passed == 2026, "2026", "1997–2025"),
+    median_passed = median(n_passed_month),
+    .by = month_passed
+  ) %>%
+  mutate(
+    # Spread ties and shift 2026 sideways where the median label would cover it.
+    x = month_passed + if (first(year_passed) == 2026) {
+      case_when(
+        abs(n_passed_month - median_passed) >= 3 ~ 0,
+        median_passed >= 10 & median_passed %% 1 != 0 ~ .47,
+        TRUE ~ .29
+      )
+    } else if (n() > 1) {
+      seq(-.19, .19, length.out = n())[row_number(year_passed)]
+    } else {
+      (year_passed %% 7 - 3) * .065
+    },
+    .by = c(month_passed, year_type, n_passed_month)
+  )
+
+monthly_medians <- points %>%
+  distinct(month_passed, median_passed)
+maxima <- points %>%
+  arrange(desc(year_passed)) %>%
+  slice_max(n_passed_month, by = month_passed, with_ties = FALSE)
+highlight <- points %>%
+  filter(year_passed == 2026, month_passed == 12) %>%
+  mutate(label_x = x - .8, label_y = n_passed_month + 12)
+gap <- max(points$n_passed_month) * .06
+box_width <- .76
+
+points %>%
+  ggplot(aes(month_passed, n_passed_month, group = month_passed)) +
+  geom_point(
+    data = points %>% arrange(year_passed),
+    aes(x = x, colour = year_type, size = year_type),
+    alpha = .75
+  ) +
+  geom_boxplot(
+    fill = NA, width = box_width, linewidth = .45, outlier.shape = NA
+  ) +
+  geom_segment(
+    data = highlight, aes(x = x, xend = label_x, yend = label_y),
+    colour = "#6C7E8F", linewidth = .3
+  ) +
+  geom_text(
+    data = highlight,
+    aes(
+      x = label_x, y = label_y,
+      label = str_c(month.abb[month_passed], " 2026 · ", n_passed_month, " bills")
+    ),
+    hjust = 1, nudge_x = -.08, colour = "#18334B", size = 3.4, fontface = "bold"
+  ) +
+  geom_segment(
+    data = monthly_medians,
+    aes(
+      x = month_passed - box_width / 2, xend = month_passed + box_width / 2,
+      y = median_passed, yend = median_passed, linetype = "Median (1997–2026)"
+    ),
+    colour = "#333333", linewidth = .9
+  ) +
+  geom_label(
+    data = monthly_medians, aes(y = median_passed, label = median_passed),
+    colour = "#18334B", size = 4.3, fontface = "bold",
+    fill = "white", linewidth = 0, label.padding = unit(.04, "lines")
+  ) +
+  geom_segment(
+    data = maxima, aes(x = x, xend = x, yend = n_passed_month + gap * .6),
+    colour = "#6C7E8F", linewidth = .32
+  ) +
+  geom_text(
+    data = maxima, aes(x = x, y = n_passed_month + gap, label = year_passed),
+    colour = "#18334B", size = 3.2
+  ) +
+  scale_colour_manual(NULL, values = c("1997–2025" = "#B3BAC1", "2026" = "#F5C400")) +
+  scale_size_manual(NULL, values = c("1997–2025" = 1.8, "2026" = 2.4)) +
+  scale_linetype_manual(NULL, values = "solid") +
+  scale_x_continuous(
+    breaks = 1:12,
+    labels = lubridate::month(1:12, label = TRUE, locale = "C")
+  ) +
+  scale_y_continuous(expand = expansion(mult = c(.035, .08))) +
+  labs(
+    title = "Summer, Christmas and the Austrian Parliament’s rush to legislate",
+    subtitle = str_c(
+      "The number of bills passed at third reading peaks in July (median ",
+      monthly_medians$median_passed[monthly_medians$month_passed == 7],
+      ") and December (median ",
+      monthly_medians$median_passed[monthly_medians$month_passed == 12], "). ",
+      "Each dot shows one month’s total across government (RV), MP (A) and committee bills (BUA). ",
+      "Bold numbers show monthly medians for 1997–2026. Years mark monthly maxima."
+    ),
+    x = NULL, y = NULL,
+    caption = caption_base()
+  ) +
+  theme_seasonality() +
+  theme(
+    legend.position = "top",
+    legend.justification = "left",
+    legend.location = "plot",
+    legend.margin = margin(0, 0, 0, 0),
+    plot.subtitle = ggtext::element_textbox_simple(
+      size = 10.5, hjust = 0, width = grid::unit(1, "npc"),
+      lineheight = 1.1, margin = margin(b = 6)
+    )
+  )
+```
+
+```{r}
 monthly <- legislation |>
   pivot_longer(
     c(date_tabled, date_passed),
@@ -439,19 +717,6 @@ monthly |>
   nanoparquet::write_parquet(file.path(summary_dir, "election-origins.parquet"))
 terms |>
   nanoparquet::write_parquet(file.path(summary_dir, "terms.parquet"))
-```
-
-```{r}
-#| label: chart-caption
-#| code-summary: "Set the shared source, data cutoff and author credit"
-caption_base <- function(coverage = str_c(
-  "Data as of ", format(date_cut_off, "%d %b %Y")
-)) {
-  str_c(
-    "Austrian Parliament via ParlAT package  ·  ", coverage, "\n",
-    "Analysis by Roland Schmidt  |  @zoowalk.bsky.social  |  https://werk.statt.codes"
-  )
-}
 ```
 
 How unusual were those 42 bills? The median December saw **`r median(profile_decembers$decisions)` bills** pass. The record was `r max(profile_decembers$decisions)` in `r profile_decembers$year[which.max(profile_decembers$decisions)]`. So December 2026 was busy even by December standards. What surprised me more was the other end of the distribution. In several Decembers, MPs passed only four or five bills.
@@ -799,6 +1064,7 @@ calendar_days <- meetings |>
   unnest_longer(date) |>
   bind_rows(passed |> transmute(date = date_passed)) |>
   distinct(date)
+
 bill_months <- bill_months |>
   left_join(
     calendar_days |>
@@ -845,40 +1111,59 @@ The three panels below show how many hours the Nationalrat sat per day, how long
 
 ```{r}
 #| label: sitting-registers
-#| code-summary: Show the sitting and speech queries
+#| code-summary: "Retrieve and cache the times and speeches of each sitting"
 sessions <- meetings |> filter(meeting_type %in% c("S", "SO"))
-urls <- sessions$meeting_url
-bounds <- urls |>
-  map(insistently(get_plenary_meeting_details), .progress = TRUE) |>
-  list_rbind()
-speeches <- urls |>
-  map(
-    insistently(get_plenary_meeting_details),
-    details_on = "speakers",
-    .progress = TRUE
-  ) |>
-  list_rbind() |>
-  select(meeting_url, debate_id, speech_nr, status = speech_state, duration)
 
-# An empty speaker list can mean zero speeches or a missing register.
-empty <- urls |>
-  setdiff(speeches$meeting_url)
-missing <- empty |>
-  keep(function(url) {
+# Return the opening and closing times and the speeches of a single sitting.
+get_sitting <- function(url) {
+  bounds <- ParlAT::get_plenary_meeting_details(url)
+  speeches <- ParlAT::get_plenary_meeting_details(url, details_on = "speakers")
+
+  # An empty speaker list can mean zero speeches or a missing register.
+  has_debate_log <- NROW(speeches) > 0
+  if (!has_debate_log) {
     record <- paste0(url, "?json=TRUE") |>
       jsonlite::fromJSON()
-    !record$content$past_debates |>
-      map_lgl(~ is.data.frame(.x) && nrow(.x) > 0) |>
+    has_debate_log <- record$content$past_debates |>
+      purrr::map_lgl(\(x) is.data.frame(x) && nrow(x) > 0) |>
       any()
-  })
-bounds <- bounds |>
-  transmute(
-    meeting_url,
-    state,
-    has_debate_log = !meeting_url %in% missing,
-    start = start_time,
-    end = end_time
+  }
+
+  list(
+    bounds = bounds |>
+      dplyr::mutate(has_debate_log = has_debate_log),
+    speeches = speeches
   )
+}
+
+# Cache each sitting on disk, as with the stages of the bills above.
+sitting_cache_dir <- here::here(wd_post, "data", "cache", "sittings")
+if (refresh_cache) cachem::cache_disk(sitting_cache_dir)$reset()
+
+get_sitting_parallel <- purrr::in_parallel(
+  function(url) {
+    fetch <- get_sitting |>
+      memoise::memoise(cache = cachem::cache_disk(sitting_cache_dir)) |>
+      purrr::insistently()
+    fetch(url)
+  },
+  get_sitting = get_sitting,
+  sitting_cache_dir = sitting_cache_dir
+)
+
+mirai::daemons(4)
+sittings <- sessions$meeting_url |>
+  map(get_sitting_parallel, .progress = TRUE)
+mirai::daemons(0)
+
+bounds <- sittings |>
+  map("bounds") |>
+  list_rbind() |>
+  select(meeting_url, state, has_debate_log, start = start_time, end = end_time)
+speeches <- sittings |>
+  map("speeches") |>
+  list_rbind() |>
+  select(meeting_url, debate_id, speech_nr, status = speech_state, duration)
 ```
 
 ```{r}
