@@ -47,7 +47,7 @@ That left me wondering where the work went. Did MPs bring votes forward to clear
 
 I count each initiative once, on the day the Nationalrat passed it in third reading. The count covers bills introduced by the government (*Regierungsvorlagen*, RV), MPs (*Initiativanträge*, A) and parliamentary committees (*Ausschussanträge*, BUA). It excludes treaty approvals and other parliamentary decisions.
 
-[Part one](../2026-12-12-legal-seasonality/index.qmd#get-data) shows how I retrieved the initiatives and their procedural histories with {ParlAT}. Its [monthly analysis](../2026-12-12-legal-seasonality/index.qmd#when-does-the-nationalrat-pass-bills) saves three small tables so I can reproduce both charts here without requesting every bill again.
+[Part one](../2026-12-12-legal-seasonality/index.qmd#get-data) shows how I retrieved the initiatives and their procedural histories with {ParlAT}. Its [monthly analysis](../2026-12-12-legal-seasonality/index.qmd#when-does-the-nationalrat-pass-bills) adds the date each bill passed. From that table, I prepare three small ones, so I can draw both charts here without requesting every bill again.
 
 ```{mermaid}
 %%| label: fig-election-workflow
@@ -109,6 +109,78 @@ theme_seasonality <- function() {
       plot.margin = margin(11, 12, 8, 12)
     )
 }
+```
+
+```{r}
+#| label: prepare-tables
+#| code-summary: "Prepare monthly totals, election-year counts by origin and term dates from part one's data"
+#| eval: false
+wd_part_one <- here::here("posts", "2026-12-12-legal-seasonality")
+legislation <- nanoparquet::read_parquet(file.path(wd_part_one, "data", "legislation.parquet"))
+stopifnot(!any(legislation$stage_status == "error"))
+
+periods <- ParlAT::get_legis_periods(legis_period = 20:28)
+election_years <- periods |>
+  filter(legis_period > 20) |>
+  pull(date_start) |>
+  year()
+
+# Count bills tabled and passed by origin and month, including months with none.
+monthly <- legislation |>
+  pivot_longer(
+    c(date_tabled, date_passed),
+    names_to = "event",
+    values_to = "date",
+    values_drop_na = TRUE
+  ) |>
+  count(origin, event, period = floor_date(date, "month")) |>
+  complete(
+    origin,
+    event,
+    period = seq(ymd("1996-01-01"), floor_date(date_cut_off, "month"), by = "month"),
+    fill = list(n = 0L)
+  ) |>
+  pivot_wider(names_from = event, values_from = n) |>
+  rename(tabled = date_tabled, passed = date_passed)
+
+comparison <- monthly |>
+  summarise(
+    decisions = sum(passed),
+    submitted = sum(tabled[origin == "RV"]),
+    .by = period
+  ) |>
+  mutate(
+    year = year(period),
+    month = month(period),
+    election_year = year %in% election_years
+  ) |>
+  filter(between(year, 1997, 2026)) |>
+  arrange(period) |>
+  select(year, month, decisions, submitted, election_year)
+
+# Find the votes to end a legislative period early.
+dissolutions <- legislation |>
+  filter(
+    !is.na(date_passed),
+    str_detect(title, regex("vorzeitig.*beend", ignore_case = TRUE))
+  ) |>
+  transmute(legis_period_rom = legis_period, vote = date_passed)
+
+terms <- periods |>
+  filter(!is.na(date_end)) |>
+  select(legis_period_rom, legis_period, date_start, date_end) |>
+  left_join(dissolutions, by = "legis_period_rom", relationship = "one-to-one")
+
+summary_dir <- file.path(wd_part_one, "summary")
+comparison |>
+  nanoparquet::write_parquet(file.path(summary_dir, "monthly-counts.parquet"))
+monthly |>
+  filter(year(period) %in% election_years) |>
+  select(period, origin, passed) |>
+  arrange(period, origin) |>
+  nanoparquet::write_parquet(file.path(summary_dir, "election-origins.parquet"))
+terms |>
+  nanoparquet::write_parquet(file.path(summary_dir, "terms.parquet"))
 ```
 
 ```{r}
