@@ -27,9 +27,9 @@ knitr:
 As the year drew to a close, Austria’s government promised a [*Herbst der Ergebnisse*](https://orf.at/stories/3450726/) (“autumn of results”) in which it would deliver on its promises by filing legislation and seeing it through Parliament. On 9 December 2026, [Chancellor Christian Stocker](https://www.bundeskanzleramt.gv.at/bundeskanzleramt/nachrichten-der-bundesregierung/2026/12/bundeskanzler-stocker-bundesregierung-hat-herbst-der-ergebnisse-geliefert.html) announced that **40 proposals** would come before Parliament for a vote that week.
 
 And indeed, by the time the Nationalrat closed its [last scheduled sitting of the year](https://www.parlament.gv.at/aktuelles/mediathek/XXVIII/NRSITZ/114?DEBATTE=400) on 11 December, MPs had passed **forty-two bills in three days**. 
-Forty-two bills in three days struck me as quite a lot. But was it? How does the legislative 'autumn of results' of 2026 compare to other periods in the course of the year? And how does the latest legislative flurry compare to other years? This post looks at the timing of bills passed in the Nationalrat since 1996, when the Austrian Parliament first published its legislative data. To do so, I will draw on the relevant functions of the [{ParlAT}](https://werkstattcodes.github.io/ParlAT/){target="_blank" rel="noopener"} package.
+Forty-two bills in three days struck me as quite a lot. But was it? How does the legislative “autumn of results” of 2026 compare to other periods in the course of the year? And how does the latest legislative flurry compare to other years? This post looks at the timing of bills passed in the Nationalrat since 1996, when the Austrian Parliament first published its legislative data. To do so, I will draw on the relevant functions of the [{ParlAT}](https://werkstattcodes.github.io/ParlAT/){target="_blank" rel="noopener"} package.
 
-If you have any question or feedback, feel free to reach out to me on [Bluesky](https://bsky.app/profile/zoowalk.bsky.social) or [Mastodon](https://mastodon.social/@zoowalk).
+If you have any questions or feedback, feel free to reach out to me on [Bluesky](https://bsky.app/profile/zoowalk.bsky.social) or [Mastodon](https://mastodon.social/@zoowalk).
 
 
 # Just the results, please {.unnumbered}
@@ -143,11 +143,11 @@ flowchart TD
 ```
 :::
 
-To answer my question, I first will get a list of all bills within scope discussed in the plenary in the period from 1996 to today, that is the 20th legislative period (XX) to the current 28th legislative period (XXVIII). 
+To answer my question, I will first get a list of all bills within scope discussed in the plenary in the period from 1996 to today, that is the 20th legislative period (XX) to the current 28th legislative period (XXVIII). 
 
-Bills within scope are bills tabled by the government (Regierungsvorlagen), bills proposed by MPs (Selbständige Anträge) and bills proposed by parliamentary committees (Berichte und Anträge). This information will be retrieved by pertaining calls to ParlAT's `get_items()` function. 
+Bills within scope are bills tabled by the government (Regierungsvorlagen), bills proposed by MPs (Selbständige Anträge) and bills proposed by parliamentary committees (Berichte und Anträge). This information will be retrieved through calls to ParlAT's `get_items()` function. 
 
-The resulting dataframe, however, does  not contain any info on the procedural history of the bills, i.e. whether the bills passed and became law. To get this information, each bill's procedural history needs to be retrieved. ParlAT's `get_item_details()` function is used to retrieve the procedural history of each bill. The function returns a list of stages for each bill, including the date and name of each stage. I will filter the stages to find the entry recording a successful third reading, which indicates that the bill was passed by the Nationalrat.
+The resulting dataframe, however, does not contain any info on the procedural history of the bills, i.e. whether the bills passed and became law. To get this information, each bill's procedural history needs to be retrieved. ParlAT's `get_item_details()` function is used to retrieve the procedural history of each bill. The function returns a list of stages for each bill, including the date and name of each stage. I will filter the stages to find the entry recording a successful third reading, which indicates that the bill was passed by the Nationalrat.
 
 | Who initiated the bill? | Parliamentary document | ParlAT selection |
 |:---|:---|:---|
@@ -180,7 +180,7 @@ bills <- government |>
 bills <- nanoparquet::read_parquet(here::here(wd_post, "data", "bills.parquet"))
 ```
 
-Below the first few rows of the bills table. Each row represents one initiative, with its URL, legislative period, origin, title and date tabled. Note that data does not contain any info on whether the bill was successfully passed or not. This information will be retrieved in the next step.
+Below are the first few rows of the bills table. Each row represents one initiative, with its URL, legislative period, origin, title and date tabled. Note that the data does not contain any info on whether the bill was successfully passed or not. This information will be retrieved in the next step.
 
 ```{r}
 #| label: bills-summary
@@ -546,9 +546,9 @@ chart %>%
   save_figure("fig-adopted-bills-1.png", height = 5.4)
 ```
 
-The graph above shows the monthly distribution of bills passed at third reading. The median number of bills passed peaks in July and December, with 31 and 32 bills respectively, a dynamic which could be described as the Nationalrat’s “holiday and Christmas rush”, or less dramtically as its“seasonality in legislative activity”.
+The graph above shows the monthly distribution of bills passed at third reading. The median number of bills passed peaks in July and December, with 31 and 32 bills respectively, a dynamic which could be described as the Nationalrat’s “holiday and Christmas rush”, or less dramatically as its “seasonality in legislative activity”.
 
-As for this years 'autum of results', the 42 bills belonged to the top 25 % (located on the upper whisker) for the observed Decembers from 1996 to today. The median December saw 32 bills pass, and only three Decembers saw more than 42 bills pass: 2007, 2020 and 2021.
+As for this year’s “autumn of results”, the 42 bills belonged to the top 25% (located on the upper whisker) for the observed Decembers from 1996 to today. The median December saw 32 bills pass, and only three Decembers saw more than 42 bills pass: 2007, 2020 and 2021.
 
 The medians hide a good deal of variation. Read down the July and December columns, then look across the rows marked with an asterisk. In election years, the contrast between summer and autumn is particularly striking.
 
