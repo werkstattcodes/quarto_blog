@@ -1,7 +1,7 @@
 ---
 title: "When elections interrupt the legislative calendar"
 subtitle: "What happens to Austria’s Christmas rush in an election year?"
-description: "Austria’s Nationalrat passed at most nine bills in November and December combined in each of eight election years. What happened before voters went to the polls?"
+description: "Austria’s Nationalrat passed at most nine bills in November and December combined in each of eight election years. Did MPs make up for it before voters went to the polls?"
 date: 2026-12-27
 categories:
   - Austria
@@ -25,14 +25,15 @@ knitr:
 
 In December 2026, Austria’s Nationalrat passed 42 bills in three days. In the previous election year, 2024, it passed just five in the whole of December.
 
-I noticed the gap while plotting [the annual rhythm of Austrian legislation](../2026-12-12-legal-seasonality/index.qmd). I’d marked election years in red to see whether they stood out. In July, the red dots were scattered across the chart. In December, they were all sitting at the bottom.
+I noticed the gap while plotting [the annual rhythm of Austrian legislation](../2026-12-12-legal-seasonality/index.qmd), the first part of this analysis. July and December are usually the busiest months. But in the rows I’d marked as election years, July looked much like any other July while December was nearly empty.
 
-That left me wondering where the work went. Did MPs bring votes forward to clear their desks before the election? And how much difference did it make if the election came years ahead of schedule?
+That left me wondering where the work went. Did MPs pass more bills before the election? And did it matter how early the election came?
 
 # Just the results, please {.unnumbered}
 
 - **The December peak largely disappears in election years.** The median was 4.5 bills in the eight election years and 34 in the other 21 years.
 - **July stayed busy.** MPs passed a median of 35 bills in July in election years and 30 in other years.
+- **The first seven months were busier.** From January to July, MPs passed a median of 102 bills in election years and 74 in other years. Over the full year, the medians were 114 and 128.
 - **Snap elections looked very different from one another.** In 2017, MPs passed 53 bills in June and one in July. In 2019, they passed one in June and 33 in July.
 
 :::: {.content-visible when-format="html"}
@@ -47,11 +48,12 @@ That left me wondering where the work went. Did MPs bring votes forward to clear
 
 I count each initiative once, on the day the Nationalrat passed it in third reading. The count covers bills introduced by the government (*Regierungsvorlagen*, RV), MPs (*Initiativanträge*, A) and parliamentary committees (*Ausschussanträge*, BUA). It excludes treaty approvals and other parliamentary decisions.
 
-[Part one](../2026-12-12-legal-seasonality/index.qmd#get-data) shows how I retrieved the initiatives and their procedural histories with {ParlAT}. Its [monthly analysis](../2026-12-12-legal-seasonality/index.qmd#when-does-the-nationalrat-pass-bills) adds the date each bill passed. From that table, I prepare three small ones, so I can draw both charts here without requesting every bill again.
+[Part one](../2026-12-12-legal-seasonality/index.qmd#get-data) shows how I retrieved the initiatives and their procedural histories with {ParlAT}. It also [finds the date each bill passed](../2026-12-12-legal-seasonality/index.qmd#check-for-successful-third-readings). From that table, I prepare three small ones, so I can draw both charts here without requesting every bill again.
 
 ```{mermaid}
 %%| label: fig-election-workflow
 %%| fig-cap: "How the parliamentary records and election dates feed into the two comparisons."
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#F4F7F9", "primaryBorderColor": "#6C7E8F", "primaryTextColor": "#172A3C", "lineColor": "#6C7E8F"}}}%%
 flowchart TD
   A["get_items() and get_item_details()<br/>Successful third readings"] --> B["Monthly counts including zeroes"]
   C["get_legis_periods()<br/>Term dates"] --> D["Election years"]
@@ -120,66 +122,66 @@ legislation <- nanoparquet::read_parquet(file.path(wd_part_one, "data", "legisla
 stopifnot(!any(legislation$stage_status == "error"))
 
 periods <- ParlAT::get_legis_periods(legis_period = 20:28)
-election_years <- periods |>
-  filter(legis_period > 20) |>
-  pull(date_start) |>
+election_years <- periods %>%
+  filter(legis_period > 20) %>%
+  pull(date_start) %>%
   year()
 
 # Count bills tabled and passed by origin and month, including months with none.
-monthly <- legislation |>
+monthly <- legislation %>%
   pivot_longer(
     c(date_tabled, date_passed),
     names_to = "event",
     values_to = "date",
     values_drop_na = TRUE
-  ) |>
-  count(origin, event, period = floor_date(date, "month")) |>
+  ) %>%
+  count(origin, event, period = floor_date(date, "month")) %>%
   complete(
     origin,
     event,
     period = seq(ymd("1996-01-01"), floor_date(date_cut_off, "month"), by = "month"),
     fill = list(n = 0L)
-  ) |>
-  pivot_wider(names_from = event, values_from = n) |>
+  ) %>%
+  pivot_wider(names_from = event, values_from = n) %>%
   rename(tabled = date_tabled, passed = date_passed)
 
-comparison <- monthly |>
+comparison <- monthly %>%
   summarise(
     decisions = sum(passed),
     submitted = sum(tabled[origin == "RV"]),
     .by = period
-  ) |>
+  ) %>%
   mutate(
     year = year(period),
     month = month(period),
     election_year = year %in% election_years
-  ) |>
-  filter(between(year, 1997, 2026)) |>
-  arrange(period) |>
+  ) %>%
+  filter(between(year, 1997, 2026)) %>%
+  arrange(period) %>%
   select(year, month, decisions, submitted, election_year)
 
 # Find the votes to end a legislative period early.
-dissolutions <- legislation |>
+dissolutions <- legislation %>%
   filter(
     !is.na(date_passed),
     str_detect(title, regex("vorzeitig.*beend", ignore_case = TRUE))
-  ) |>
+  ) %>%
   transmute(legis_period_rom = legis_period, vote = date_passed)
 
-terms <- periods |>
-  filter(!is.na(date_end)) |>
-  select(legis_period_rom, legis_period, date_start, date_end) |>
+terms <- periods %>%
+  filter(!is.na(date_end)) %>%
+  select(legis_period_rom, legis_period, date_start, date_end) %>%
   left_join(dissolutions, by = "legis_period_rom", relationship = "one-to-one")
 
 summary_dir <- file.path(wd_part_one, "summary")
-comparison |>
+comparison %>%
   nanoparquet::write_parquet(file.path(summary_dir, "monthly-counts.parquet"))
-monthly |>
-  filter(year(period) %in% election_years) |>
-  select(period, origin, passed) |>
-  arrange(period, origin) |>
+monthly %>%
+  filter(year(period) %in% election_years) %>%
+  select(period, origin, passed) %>%
+  arrange(period, origin) %>%
   nanoparquet::write_parquet(file.path(summary_dir, "election-origins.parquet"))
-terms |>
+terms %>%
   nanoparquet::write_parquet(file.path(summary_dir, "terms.parquet"))
 ```
 
@@ -197,12 +199,12 @@ history <- filter(comparison, year < 2026)
 profile_decembers <- filter(history, month == 12)
 election_years <- unique(history$year[history$election_year])
 
-totals <- monthly |>
-  summarise(decisions = sum(passed), .by = period) |>
+totals <- monthly %>%
+  summarise(decisions = sum(passed), .by = period) %>%
   transmute(year = year(period), month = month(period), decisions)
 stopifnot(nrow(comparison) == 30 * 12,
           nrow(monthly) == 8 * 12 * 3,
-          setequal(totals, filter(history, election_year) |> select(year, month, decisions)))
+          setequal(totals, filter(history, election_year) %>% select(year, month, decisions)))
 ```
 
 ```{r}
@@ -219,25 +221,25 @@ caption_base <- function(coverage = str_c(
 }
 ```
 
-I use the 29 complete years from 1997 through 2025. All eight elections in that interval took place in autumn, and the newly elected Nationalrat first sat in the same year. That lets me identify election years from the start dates of parliamentary terms. I show 2026 in yellow for comparison and leave it out of the medians.
+I use the 29 complete years from 1997 through 2025. All eight elections in that interval took place in autumn, and the newly elected Nationalrat first sat in the same year. That lets me identify election years from the start dates of parliamentary terms. I show 2026 in yellow for comparison and leave it out of the medians. Part one’s medians cover all years from 1996 to 2026, so they differ slightly from the ones here.
 
 # What changes in an election year?
 
 ```{r}
 #| label: election-years
 #| code-summary: "Compare December counts and November–December totals by election status"
-december_medians <- profile_decembers |>
+december_medians <- profile_decembers %>%
   summarise(years = n(), december = median(decisions), .by = election_year)
 elections <- filter(december_medians, election_year)
 other_years <- filter(december_medians, !election_year)
-year_end_counts <- history |>
-  filter(year < 2026, month %in% 11:12) |>
+year_end_counts <- history %>%
+  filter(year < 2026, month %in% 11:12) %>%
   summarise(total = sum(decisions), .by = c(year, election_year))
 ```
 
-Separate the election years from the others and two different legislative calendars emerge. In both groups, July is one of the busiest months. By December, the resemblance has gone.
+Election years and other years look alike in summer. In both groups, July has one of the highest medians. By December, the resemblance has gone.
 
-The December median was **`r elections$december` bills** in the eight election years and **`r other_years$december`** in the other `r other_years$years` years. Take November and December together and the two groups don’t even overlap. MPs passed at most nine bills across those two months in an election year and at least 21 in every other year.
+The December median was **`r elections$december` bills** in the eight election years and **`r other_years$december`** in the other `r other_years$years` years. Take November and December together and the two groups don’t overlap at all. MPs passed at most nine bills across those two months in an election year and at least 21 in every other year.
 
 All eight elections took place in autumn. Campaigning, the first sittings of a new Nationalrat and negotiations over a new government could all interrupt the usual rhythm. These figures can’t tell us how much each contributed.
 
@@ -248,15 +250,15 @@ All eight elections took place in autumn. Campaigning, the first sittings of a n
 #| fig-cap: "Both panels count federal bills passed in third reading. The boxes cover 21 non-election years above and eight election years below. Grey dots show the other group. Yellow circles mark 2026."
 #| fig-alt: "Yellow circles show 2026. Bill counts peak in July and December in non-election years. The autumn peak disappears in election years."
 #| code-summary: "Graph: election and non-election years with monthly medians"
-points <- comparison |>
-  mutate(value = decisions) |>
+points <- comparison %>%
+  mutate(value = decisions) %>%
   mutate(
     year_type = factor(case_when(
       year == 2026 ~ "2026",
       year %in% election_years ~ "Nationalrat election year",
       TRUE ~ "Other years"
     ), levels = c("Other years", "Nationalrat election year", "2026"))
-  ) |>
+  ) %>%
   mutate(
     # Spread equal counts across their side of the month, especially at zero.
     offset = if (n() > 1) {
@@ -270,8 +272,8 @@ points <- comparison |>
       TRUE ~ month + offset
     ),
     .by = c(month, year_type, value, any_of("measure"))
-  ) |>
-  mutate(x = month + .72 * (x - month)) |>
+  ) %>%
+  mutate(x = month + .72 * (x - month)) %>%
   mutate(
     election_group = factor(
       election_year,
@@ -281,12 +283,12 @@ points <- comparison |>
   )
 
 # Place the median at the end of the line opposite the coloured circles.
-medians <- points |>
-  filter(year < 2026) |>
+medians <- points %>%
+  filter(year < 2026) %>%
   summarise(
     value = median(value),
     .by = c(month, election_group, election_year)
-  ) |>
+  ) %>%
   mutate(
     x = month + if_else(election_year, .265, -.265),
     align = if_else(election_year, 0, 1),
@@ -297,9 +299,9 @@ medians <- points |>
     )
   )
 
-maxima <- points |>
-  arrange(desc(year)) |>
-  slice_max(value, by = c(month, election_group), with_ties = FALSE) |>
+maxima <- points %>%
+  arrange(desc(year)) %>%
+  slice_max(value, by = c(month, election_group), with_ties = FALSE) %>%
   filter((election_year & month %in% 5:7) |
          (!election_year & month %in% c(7, 9:12)))
 gap <- max(points$value) * .06
@@ -396,16 +398,36 @@ save_figure(chart, "fig-adopted-bills-by-election-1.png", height = 8.4)
 ```{r}
 #| label: government-bills
 #| code-summary: "Compare November submissions in election and non-election years"
-november <- history |>
-  filter(month == 11) |>
+november <- history %>%
+  filter(month == 11) %>%
   summarise(bills = median(submitted), .by = election_year)
 ```
 
-The election-year difference is already visible in November. The government submitted a median of **`r november$bills[november$election_year]` bill** in November of an election year, compared with **`r november$bills[!november$election_year]` bills** in other Novembers. The submissions count includes bills that never passed. So there’s evidence of a quieter autumn at both ends of the process, but the two series don’t tell us which proposals made it through.
+The election-year difference is already visible in November. The government submitted a median of **`r november$bills[november$election_year]` bill** in November of an election year, compared with **`r november$bills[!november$election_year]` bills** in other Novembers. The submissions count includes bills that never passed. So late autumn is quieter at both ends of the process, for bills coming in and for bills being passed.
+
+# Did MPs make up for it earlier in the year?
+
+```{r}
+#| label: year-totals
+#| code-summary: "Compare January–July and full-year totals by election status"
+year_totals <- history %>%
+  summarise(
+    jan_jul = sum(decisions[month <= 7]),
+    total = sum(decisions),
+    .by = c(year, election_year)
+  ) %>%
+  summarise(across(c(jan_jul, total), median), .by = election_year)
+totals_election <- filter(year_totals, election_year)
+totals_other <- filter(year_totals, !election_year)
+```
+
+Partly, it seems. Between January and July, MPs passed a median of **`r totals_election$jan_jul` bills** in election years and **`r totals_other$jan_jul`** in other years. Over the whole year, the gap narrows and changes direction, with `r totals_election$total` bills in election years and `r totals_other$total` in the others.
+
+That pattern fits the idea that MPs clear their desks before an election. It doesn’t prove it. There are only eight election years, annual totals vary widely in both groups, and the counts can’t show whether any particular bill was brought forward.
 
 # Does it matter how early the election comes?
 
-Only two of these eight elections followed a [full parliamentary term](https://www.parlament.gv.at/verstehen/demokratie-wahlen/parlament-wahlen/wahlen-nr), in 2013 and 2024. The other six followed a vote to end the term early. But how early?
+Only two of these eight elections followed a [full parliamentary term](https://www.parlament.gv.at/verstehen/demokratie-wahlen/parlament-wahlen/wahlen-nr), in 2013 and 2024. The other six followed a vote to end the term early. But those votes didn’t all bring the election forward by the same amount.
 
 Take 2006 and 2008. In 2006, all four parliamentary parties agreed to [bring the election forward by eight weeks](https://www.parlament.gv.at/aktuelles/pk/jahr_2006/pk0694) from the last possible polling date. In 2008, the Nationalrat voted in July to shorten the term and voters went to the polls that September, although the next election [wasn’t due until autumn 2010](https://www.parlament.gv.at/dokument/XXIII/A/841/fnameorig_115366.html).
 
@@ -422,7 +444,7 @@ The dashed line marks that parliamentary vote. The red line marks [election day]
 #| fig-cap: "Monthly bills passed in the eight Nationalrat election years from 1997 to 2025, stacked by who introduced them. Headings classify election timing. Dashed lines mark votes to end the term early and red lines mark elections."
 #| fig-alt: "Four snap, two near-regular and two regular elections are shown by year. Of the ten bills passed in September 2008, nine came from MPs and one from the government. Red lines mark election dates."
 #| code-summary: "Graph: monthly bills passed by origin and election date"
-terms <- terms |>
+terms <- terms %>%
   mutate(full_end = date_start %m+% years(if_else(as.integer(legis_period) < 24, 4L, 5L)))
 
 # Nationalratswahlen, Austrian Ministry of the Interior (BMI).
@@ -436,10 +458,10 @@ polls <- tribble(
   "2017-10-15",   "SPÖ / ÖVP",
   "2019-09-29",   "Bierlein (non-partisan)",
   "2024-09-29",   "ÖVP / Die Grünen"
-) |>
-  mutate(election_date = ymd(election_date)) |>
+) %>%
+  mutate(election_date = ymd(election_date)) %>%
   inner_join(terms, by = join_by(between(election_date, date_start, date_end)),
-             relationship = "one-to-one") |>
+             relationship = "one-to-one") %>%
   mutate(
     year = year(election_date),
     timing = case_when(
@@ -454,18 +476,18 @@ polls <- tribble(
 stopifnot(setequal(polls$year[is.na(polls$vote)], c(2013, 2024)),
           all(polls$vote < polls$election_date, na.rm = TRUE))
 
-markers <- polls |>
-  select(year, election_date, vote) |>
-  pivot_longer(-year, names_to = "event", values_to = "date", values_drop_na = TRUE) |>
+markers <- polls %>%
+  select(year, election_date, vote) %>%
+  pivot_longer(-year, names_to = "event", values_to = "date", values_drop_na = TRUE) %>%
   mutate(
     # Centre each line on the day within its month.
     x = month(date) - .5 + (day(date) - .5) / days_in_month(date),
     label = str_c(day(date), " ", month(date, label = TRUE, locale = "C"))
   )
 
-election_months <- monthly |>
+election_months <- monthly %>%
   mutate(year = year(period), month = month(period),
-         origin = factor(origin, levels = c("RV", "A", "BUA"))) |>
+         origin = factor(origin, levels = c("RV", "A", "BUA"))) %>%
   filter(year %in% election_years)
 stopifnot(setequal(election_months$year, polls$year))
 
@@ -520,9 +542,9 @@ save_figure(chart, "fig-election-calendar-1.png", height = 9, width = 9.2)
 
 In **2006**, the busiest month was May, when MPs passed **46 bills**. The vote to shorten the term came on 14 July. A count of bills passed between that vote and election day would miss the biggest burst of activity that year.
 
-**2008** looks quieter. MPs passed 19 bills in June and 21 in July. Then, in September, the month of the election, they passed ten. Nine came from MPs and just one from the government. The colour of the bars matters here. Parliament could still pass bills even when few government proposals were reaching a final vote.
+**2008** looks quieter. MPs passed 19 bills in June and 21 in July. Then, in September, the month of the election, they passed ten. Nine came from MPs and just one from the government. Parliament could still pass bills even when few government proposals were reaching a final vote.
 
-The two most recent snap elections provide an even sharper contrast. In **2017**, MPs passed 53 bills in June, before the 13 July vote to shorten the term. In **2019**, that vote came on 12 June. MPs went on to pass 33 bills in July and another 17 in September. Counting only the months before the vote would give a very different impression of those two years.
+The two most recent snap elections differ even more. In **2017**, MPs passed 53 bills in June, before the 13 July vote to shorten the term. In **2019**, that vote came on 12 June. MPs went on to pass 33 bills in July and another 17 in September. In one year the rush came before the vote to shorten the term, in the other it came after.
 
 # Who introduced the bills?
 
@@ -530,7 +552,7 @@ The two most recent snap elections provide an even sharper contrast. In **2017**
 #| label: tbl-origins
 #| tbl-cap: "Bills passed in each election year by formal origin. The final column is a subset of the annual total."
 #| code-summary: "Count successful initiatives by origin across the full calendar year"
-election_months |>
+election_months %>%
   summarise(
     Government = sum(passed[origin == "RV"]),
     MPs = sum(passed[origin == "A"]),
@@ -538,16 +560,16 @@ election_months |>
     Total = sum(passed),
     `Nov–Dec` = sum(passed[month >= 11]),
     .by = year
-  ) |>
-  arrange(year) |>
-  rename(Year = year) |>
+  ) %>%
+  arrange(year) %>%
+  rename(Year = year) %>%
   knitr::kable()
 ```
 
-In 2019 and 2024, more successful initiatives came from MPs than from the government. One was a snap election and the other followed a full term. The parliamentary record tells us who formally introduced each bill. It leaves open who drafted it or negotiated the majority to pass it. And the cabinet named above each panel is the one in office on polling day. It may have changed during the year.
+In 2019 and 2024, more successful initiatives came from MPs than from the government. One was a snap election and the other followed a full term. The parliamentary record tells us who formally introduced each bill. It doesn’t say who drafted it or negotiated the majority to pass it. And the cabinet named above each panel is the one in office on polling day. It may have changed during the year.
 
 # Where did the Christmas rush go?
 
-I started by wondering whether MPs simply moved December’s business to an earlier month. I can’t pick out a single month that took its place. July was often busy, as it usually is, and the biggest peaks sometimes came as early as May.
+I started by wondering whether MPs simply moved December’s business to an earlier month. No single month took its place. July was the busiest month in six of the eight election years, as it often is anyway. The exceptions were May in 2006 and June in 2017. But the first seven months taken together were busier than usual, which made up for part of the missing autumn.
 
-The striking regularity came *after* summer. Even the busiest November and December combined in an election year fell well short of the quietest pair in any other year. That held across all eight elections, however early they came. With no spring election in the sample, it’s an open question whether the Christmas rush would disappear if voters went to the polls in April.
+The most consistent pattern came at the end of the year. Even the busiest November and December combined in an election year fell well short of the quietest pair in any other year. That held for all eight elections, however early they came. All of them took place in autumn, though, so I can’t say whether the Christmas rush would also disappear after an election in spring.
